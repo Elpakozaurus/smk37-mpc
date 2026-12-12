@@ -1,0 +1,59 @@
+name: Build SMK-37 Pro firmware
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['app/**', 'sdk/**', '.github/workflows/build.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  firmware:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Restore JieLi toolchain
+        id: toolchain
+        uses: actions/cache@v4
+        with:
+          path: C:\jl-toolchain
+          key: jieli-2.5.3
+
+      - name: Install JieLi toolchain 2.5.3
+        if: steps.toolchain.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = Join-Path $env:RUNNER_TEMP 'jl-2.5.3.exe'
+          curl.exe --fail --location --retry 3 --output $setup https://jl-update.oss-cn-shenzhen.aliyuncs.com/2.5.3.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Toolchain download failed' }
+          Write-Host "SHA256: $((Get-FileHash $setup -Algorithm SHA256).Hash)"
+          7z l $setup | Select-Object -First 25
+          $p = Start-Process $setup -PassThru -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-','/DIR=C:\JL'
+          if (!$p.WaitForExit(600000)) { $p.Kill(); throw 'Installer did not finish silently' }
+          Write-Host "Installer exit code: $($p.ExitCode)"
+          $roots = 'C:\JL', $env:ProgramFiles, ${env:ProgramFiles(x86)} | Where-Object { Test-Path $_ }
+          $clang = Get-ChildItem $roots -Recurse -Filter clang.exe -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -match '\\pi32\\bin\\clang\.exe$' } | Select-Object -First 1
+          if (!$clang) { throw 'pi32\bin\clang.exe not found after installation' }
+          $pi32 = $clang.Directory.Parent.FullName
+          Write-Host "Found: $pi32"
+          New-Item -ItemType Directory -Force C:\jl-toolchain | Out-Null
+          Copy-Item -Recurse $pi32 C:\jl-toolchain\pi32
+
+      - name: Build firmware
+        shell: powershell
+        run: .\sdk\Build.ps1 -Model pro -FirmwareOnly -Toolchain C:\jl-toolchain\pi32
+
+      - name: Upload firmware
+        uses: actions/upload-artifact@v4
+        with:
+          name: smk37-pro-firmware
+          path: |
+            build/pro/generated/*.fwsc
+            build/pro/*-report.json
+          if-no-files-found: error
