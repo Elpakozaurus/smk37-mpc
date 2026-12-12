@@ -69,10 +69,12 @@ $('check').onclick = () => run(async () => {
   const {updater, info} = await connect('open');
   await updater.disconnect();
   log('Клавиатура отвечает: ' + info.identity);
-  status(/^SMK-37 Pro_016$/.test(info.identity) ? 'Заводская V16: та же версия, что лежит здесь для возврата.'
-    : /^SMK-37 Pro_8/.test(info.identity) ? 'Стоит открытая прошивка.'
-    : 'Версия «' + info.identity + '» не V16. Ничего не записывайте, пришлите эту строку.');
-  return true;
+  if (info.resume) { status('Клавиатура ждёт прошивку (запись не закончена). Нажмите 2 или 3, чтобы дописать.'); return true; }
+  const known = /^SMK-37 Pro_(016$|8)/.test(info.identity);
+  status(!known ? 'Версия «' + info.identity + '» не V16. Ничего не записывайте, пришлите эту строку.'
+    : info.identity.endsWith('_016') ? 'Заводская V16: та же версия, что лежит здесь для возврата.'
+    : 'Стоит открытая прошивка.');
+  return known;
 });
 function write(name, title) {
   return () => run(async () => {
