@@ -33,13 +33,19 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Toolchain download failed' }
           Write-Host "SHA256: $((Get-FileHash $setup -Algorithm SHA256).Hash)"
           7z l $setup | Select-Object -First 25
-          $p = Start-Process $setup -PassThru -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-','/DIR=C:\JL'
-          if (!$p.WaitForExit(600000)) { $p.Kill(); throw 'Installer did not finish silently' }
-          Write-Host "Installer exit code: $($p.ExitCode)"
-          $roots = 'C:\JL', $env:ProgramFiles, ${env:ProgramFiles(x86)} | Where-Object { Test-Path $_ }
-          $clang = Get-ChildItem $roots -Recurse -Filter clang.exe -ErrorAction SilentlyContinue |
+          # The installer hangs in silent mode on CI, so unpack it without running it.
+          $zip = Join-Path $env:RUNNER_TEMP 'innoextract.zip'
+          curl.exe --fail --location --retry 3 --output $zip https://github.com/dscharrer/innoextract/releases/download/1.9/innoextract-1.9-windows.zip
+          if ($LASTEXITCODE -ne 0) { throw 'innoextract download failed' }
+          Expand-Archive $zip (Join-Path $env:RUNNER_TEMP 'innoextract')
+          & (Join-Path $env:RUNNER_TEMP 'innoextract\innoextract.exe') --silent --output-dir C:\JL $setup
+          if ($LASTEXITCODE -ne 0) { throw "innoextract failed ($LASTEXITCODE)" }
+          $clang = Get-ChildItem C:\JL -Recurse -Filter clang.exe |
             Where-Object { $_.FullName -match '\\pi32\\bin\\clang\.exe$' } | Select-Object -First 1
-          if (!$clang) { throw 'pi32\bin\clang.exe not found after installation' }
+          if (!$clang) {
+            Get-ChildItem C:\JL -Recurse -Depth 3 -Directory | Select-Object -First 60 -ExpandProperty FullName
+            throw 'pi32\bin\clang.exe not found in the installer'
+          }
           $pi32 = $clang.Directory.Parent.FullName
           Write-Host "Found: $pi32"
           New-Item -ItemType Directory -Force C:\jl-toolchain | Out-Null
