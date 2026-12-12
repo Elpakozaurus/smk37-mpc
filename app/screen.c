@@ -355,6 +355,28 @@ static void lights(void)
     for (unsigned i = 0; i < 16; ++i) fm1_led_set(14 + i, !!(pads & (1U << i)));
 }
 
+/* The SDK build refuses firmware without these services. The old panel used
+ * them; keep them linked although this screen has no menu for them yet. */
+#ifndef FM1_HOST_TEST
+extern char keep0[] __asm__("fm1_ble_set_role");
+extern char keep1[] __asm__("fm1_ble_scan");
+extern char keep2[] __asm__("fm1_ble_connect");
+extern char keep3[] __asm__("fm1_ble_disconnect");
+extern char keep4[] __asm__("fm1_ble_get_status");
+extern char keep5[] __asm__("fm1_ble_get_device");
+extern char keep6[] __asm__("fm1_bluetooth_configure");
+extern char keep7[] __asm__("fm1_bluetooth_get_status");
+extern char keep8[] __asm__("audio_app_usb_microphone_enable");
+extern char keep9[] __asm__("audio_app_usb_speaker_enable");
+extern char keep10[] __asm__("connectivity_audio_usb_microphone_enable");
+extern char keep11[] __asm__("connectivity_audio_usb_speaker_enable");
+extern char keep12[] __asm__("groove_tuning_capture");
+extern char keep13[] __asm__("groove_tuning_apply");
+extern char keep14[] __asm__("groove_project_apply_edit");
+static char *const volatile sdk_services[] = {
+    keep0, keep1, keep2, keep3, keep4, keep5, keep6, keep7, keep8, keep9, keep10, keep11, keep12, keep13, keep14};
+#endif
+
 void groove_screen_init(void)
 {
     smk37_controls_reset();
@@ -366,6 +388,9 @@ void groove_screen_init(void)
     fm1_controls_init();
     for (unsigned key = 0; key < 41; ++key) fm1_led_set(key, 0);
     fm1_screen_init();
+#ifndef FM1_HOST_TEST
+    (void)sdk_services[0];
+#endif
     dirty = (1U << BANDS) - 1U;
 }
 
