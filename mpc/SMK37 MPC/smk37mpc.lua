@@ -121,7 +121,10 @@ local function paramData()
             boundQLinks[index] = qlink;
             local now = qlinkText(qlink);
             if qlinkSeen[index] ~= now then
-                if qlinkSeen[index] ~= nil then changes, last = changes + 1, index; end
+                -- The playhead moves by itself during playback.
+                if qlinkSeen[index] ~= nil and now:upper():sub(1, 9) ~= "PLAYHEAD\0" then
+                    changes, last = changes + 1, index;
+                end
                 qlinkSeen[index] = now;
             end
         end
