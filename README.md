@@ -11,6 +11,7 @@ For M-VAVE SMK-37 Pro and SMK-37 Elite, with 37 keys, 16 pads, eight encoders an
 ## V01 features
 
 - Eight tracks with DX7 FM, 303, 808, PSG, plucked string and sample engines; 16–64-step sequences, arpeggiators, chords, parameter locks, effects and 16 project slots.
+- **MPC screen (this fork):** track, Q-Link, volume and transport from an MPC script; see [docs/mpc-protocol.md](docs/mpc-protocol.md). To make room, only the first 32 factory DX7 presets are built in; groups B-D repeat them.
 - **DX7 library:** 128 presets in four groups of 32. Import/export standard single-voice or 32-voice DX7 SysEx; extension parameters are not handled. Saved user banks take priority. Library edits leave voices already stored in projects unchanged.
 - **Track modes:** SHIFT + HOME, K2 selects PROJECT, LIVE or OFF. LIVE retains sound and held notes across project changes; export its timbre separately, or save DX7 voices to the independent library. PROJECT and LIVE have separate solo groups.
 - **Recording:** on PROJECT tracks, REC while stopped enables step recording; releasing all played keys or mapped pads advances one step. During playback, REC records in time. LIVE tracks do not record notes.

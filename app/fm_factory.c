@@ -7,7 +7,7 @@
 FM1_DSP_CODE void groove_fm_factory(uint8_t patch[156], unsigned program)
 {
     uint8_t raw[128], stack[FACTORY_STACK];
-    unsigned voice=program%128U, out=0;
+    unsigned voice=program%FACTORY_VOICES, out=0;
     for(unsigned i=factory_offsets[voice];i<factory_offsets[voice+1];++i) {
         unsigned depth=0;stack[depth++]=factory_tokens[i];
         do {
