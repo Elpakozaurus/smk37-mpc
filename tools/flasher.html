@@ -39,6 +39,24 @@ const RU = {
 };
 const russian = text => { const k = Object.keys(RU).find(k => String(text).includes(k)); return k ? RU[k] : String(text); };
 let access, busy = false, lastPhase = '';
+// What the keyboard asked for, to tell a lost packet from a refusal to start.
+let seen;
+const reset = () => { seen = {packets: 0, requests: 0, last: ''}; };
+reset();
+const read = FM1Web.Link.prototype.read;
+FM1Web.Link.prototype.read = async function (ms) {
+  const packet = await read.call(this, ms);
+  if (packet) {
+    seen.packets++;
+    if (packet.command === 48 && packet.data.length === 8) {
+      const d = packet.data, address = (d[1] | d[2] << 8 | d[3] << 16 | d[4] << 24) >>> 0;
+      seen.requests++; seen.last = 'адрес 0x' + address.toString(16) + ', байт ' + (d[5] | d[6] << 8 | d[7] << 16);
+    } else seen.last = 'ответ на команду ' + packet.command;
+  }
+  return packet;
+};
+const details = () => 'Сообщений от клавиатуры: ' + seen.packets + ', запросов данных: ' + seen.requests +
+  ', последнее: ' + (seen.last || 'нет') + ', прогресс: ' + $('bar').value + '%';
 const log = line => { $('log').textContent += line + '\n'; };
 function status(text, percent) {
   const shown = russian(text);
@@ -61,7 +79,7 @@ async function run(task) {
   if (busy) return;
   busy = true; let ready = !$('stock').disabled; enable(ready);
   try { ready = await task(); }
-  catch (error) { status(error.message); log('Подробно: ' + error.message); }
+  catch (error) { status(error.message); log('Подробно: ' + error.message); log(details()); }
   finally { busy = false; enable(ready); }
 }
 $('check').onclick = () => run(async () => {
@@ -86,6 +104,7 @@ function write(name, title) {
         '\nНе отключайте кабель до надписи «Готово». Записывать?')) {
       await updater.disconnect(); status('Отменено, ничего не записано.'); return true;
     }
+    reset(); $('bar').value = 0;
     await updater.install({force: updater.force, confirmedModel: info.resume ? 'pro' : undefined});
     status(name === 'stock' ? 'Готово. Выключите и включите клавиатуру.' : 'Готово', 100);
     return true;
