@@ -105,12 +105,23 @@ int main(int argc, char **argv)
     smk37_control_event(SMK37_PRESSURE, 2, 55); expect(0xa9, 38, 55);
     run(50);
     assert(leds[16]);
-    tap(SMK37_PAD_BANK);
+    tap(SMK37_PAD_BANK); /* control page */
     smk37_control_event(SMK37_PAD, 2, 0); expect(0x89, 38, 0);
+    for (unsigned id = 0; id < SMK37_TRANSPORTS; ++id) {
+        smk37_control_event(SMK37_PAD, id, 100); expect(0xbf, 40 + id, 127);
+        smk37_control_event(SMK37_PRESSURE, id, 90); nothing();
+        smk37_control_event(SMK37_PAD, id, 0); expect(0xbf, 40 + id, 0);
+    }
+    smk37_control_event(SMK37_PAD, 9, 100); smk37_control_event(SMK37_PAD, 9, 0); nothing();
+    assert(smk37_pad_color(0, 0) == 0x103800 && smk37_pad_color(9, 0) == 0);
+    run(50); frame(dir, "control");
+    smk37_control_event(SMK37_PAD, 1, 100); expect(0xbf, 41, 127);
+    tap(SMK37_PAD_BANK); /* bank B, with a control pad still held */
+    smk37_control_event(SMK37_PAD, 1, 0); expect(0xbf, 41, 0);
     smk37_control_event(SMK37_PAD, 2, 70); expect(0x99, 54, 70);
     smk37_control_event(SMK37_PAD, 2, 0); expect(0x89, 54, 0);
     for (unsigned i = 0; i < 3; ++i) tap(SMK37_PAD_BANK);
-    assert(smk37_pad_bank() == 0);
+    assert(smk37_pad_bank() == 0 && !smk37_pad_transport());
 
     /* Encoders are relative; faders and wheels stay quiet at power on. */
     smk37_control_event(SMK37_ENCODER, 0, 2); expect(0xb0, 70, 2);

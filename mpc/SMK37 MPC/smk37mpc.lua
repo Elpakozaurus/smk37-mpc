@@ -19,6 +19,8 @@ local chKeys, chPads, chButtons = 0, 9, 15;
 local ccShift, ccOctDown, ccOctUp = 20, 24, 25;
 local ccLoop, ccEdit, ccQBank, ccPadMode, ccPlay, ccRec = 28, 33, 34, 35, 36, 37;
 local ccEncoder, ccFader = 70, 20;
+-- Lower pad row on the keyboard's control page, left to right.
+local ctPlay, ctStop, ctRec, ctBack, ctForward, ctLeft, ctRight, ctUndo = 40, 41, 42, 43, 44, 45, 46, 47;
 local padNote, padCount = 36, 64;
 
 local modePads, modeClips, modeMute, modeArm = 0, 1, 2, 3;
@@ -360,7 +362,33 @@ local function pressButton(cc)
     end
 end
 
-local buttons = { ccShift, ccOctDown, ccOctUp, ccLoop, ccEdit, ccQBank, ccPadMode, ccPlay, ccRec };
+local function pressControl(cc)
+    if cc == ctPlay then
+        mpc.sequencer.Play();
+    elseif cc == ctStop then
+        mpc.sequencer.Stop();
+    elseif cc == ctRec then
+        pressButton(ccRec);
+    elseif cc == ctBack then
+        mpc.sequencer.BarBack();
+    elseif cc == ctForward then
+        mpc.sequencer.BarForward();
+    elseif cc == ctLeft or cc == ctRight then
+        -- The fine step of the locate window (by the TC value); with SHIFT, tracks.
+        if shiftHeld then
+            selectTrack(cc == ctRight);
+        elseif cc == ctLeft then
+            mpc.sequencer.StepBack();
+        else
+            mpc.sequencer.StepForward();
+        end
+    elseif cc == ctUndo then
+        pressButton(ccEdit);
+    end
+end
+
+local buttons = { ccShift, ccOctDown, ccOctUp, ccLoop, ccEdit, ccQBank, ccPadMode, ccPlay, ccRec,
+                  ctPlay, ctStop, ctRec, ctBack, ctForward, ctLeft, ctRight, ctUndo };
 
 local function mapButtons(add)
     local script = smk37mpc.mappings.script;
@@ -392,7 +420,7 @@ function smk37mpc.HandleMIDICC(channel, cc, value)
         shiftHeld = value > 0;
         pcall(smk37mpc.mappings.controlSurface.qlinks.SetQLinkFineAdjust, shiftHeld);
     elseif value > 0 then
-        pressButton(cc);
+        if cc >= ctPlay and cc <= ctUndo then pressControl(cc); else pressButton(cc); end
     end
 end
 

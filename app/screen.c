@@ -222,8 +222,8 @@ static void describe_header(struct model *m)
         append(m->header, sizeof m->header, "OCT ");
         if (octave > 0) append(m->header, sizeof m->header, "+");
         append_number(m->header, sizeof m->header, octave);
-        append(m->header, sizeof m->header, "   PADS ");
-        append(m->header, sizeof m->header, bank);
+        append(m->header, sizeof m->header, smk37_pad_transport() ? "   CONTROL" : "   PADS ");
+        if (!smk37_pad_transport()) append(m->header, sizeof m->header, bank);
         append(m->header, sizeof m->header, smk37_fader_bank() ? "   FADERS 5-8" : "   FADERS 1-4");
     } else {
         append(m->header, sizeof m->header, "OCT ");
@@ -231,8 +231,12 @@ static void describe_header(struct model *m)
         append_number(m->header, sizeof m->header, octave);
         static const char *const modes[MPC_MODES] = {" PADS ", " CLIPS", " MUTE", " ARM"};
         unsigned mode = mpc_state()->pad_mode;
-        append(m->header, sizeof m->header, modes[mode]);
-        if (mode == MPC_MODE_PADS) append(m->header, sizeof m->header, bank);
+        if (smk37_pad_transport()) {
+            append(m->header, sizeof m->header, " CTRL");
+        } else {
+            append(m->header, sizeof m->header, modes[mode]);
+            if (mode == MPC_MODE_PADS) append(m->header, sizeof m->header, bank);
+        }
     }
 }
 
@@ -266,6 +270,10 @@ static void describe_last(struct model *m, uint32_t now)
         name[2] = (char)('0' + (id % 16U + 1U) % 10U);
         append(m->status, sizeof m->status, "PAD ");
         append(m->status, sizeof m->status, name);
+    } else if (kind == SMK37_LAST_TRANSPORT && id < SMK37_TRANSPORTS) {
+        static const char *const names[SMK37_TRANSPORTS] = {
+            "PLAY", "STOP", "REC", "BAR BACK", "BAR FWD", "STEP BACK", "STEP FWD", "UNDO"};
+        append(m->status, sizeof m->status, names[id]);
     } else if (kind == SMK37_LAST_BUTTON && id < SMK37_BUTTONS) {
         append(m->status, sizeof m->status, buttons[id]);
     } else if (kind == SMK37_LAST_WHEEL) {

@@ -5,13 +5,17 @@
 #include "mpc.h"
 #include <string.h>
 
-enum { KEYS = 37, PADS = 16, BANKS = 4, OCTAVES = 3, QUEUE = 128 };
+/* PAD/STEP walks the pages: A, control, B, C, D. The second press after power
+ * on reaches the control page, as the second bank does on the stock keyboard. */
+enum { KEYS = 37, PADS = 16, BANKS = 4, PAGES = BANKS + 1, TRANSPORT_PAGE = 1, OCTAVES = 3, QUEUE = 128 };
+/* First pad id of the row with the transport symbols printed under it. */
+enum { TRANSPORT_FIRST = 0 };
 /* Zero based MIDI channels. */
 enum { CH_KEYS = 0, CH_PADS = 9, CH_BUTTONS = 15 };
-enum { CC_MOD = 1, CC_FADER = 20, CC_BUTTON = 20, CC_SUSTAIN = 64, CC_ENCODER = 70, PAD_NOTE = 36 };
+enum { CC_MOD = 1, CC_FADER = 20, CC_BUTTON = 20, CC_SUSTAIN = 64, CC_ENCODER = 70, CC_TRANSPORT = 40, PAD_NOTE = 36 };
 
 static uint8_t key_note[KEYS], pad_note[PADS];
-static uint8_t octave_step, pad_bank, fader_bank, pedal_down, fader_seen, wheel_seen;
+static uint8_t octave_step, pad_page, transport_down, fader_bank, pedal_down, fader_seen, wheel_seen;
 static uint8_t wheel_value[2];
 static uint32_t buttons_down;
 static unsigned presses, last_kind, last_id, last_revision;
@@ -85,11 +89,32 @@ static void button(unsigned id, int down)
         else if (id == SMK37_OCT_DOWN && octave_step > 0) --octave_step;
         else if (id == SMK37_OCT_UP && octave_step < 2 * OCTAVES) ++octave_step;
     } else if (id == SMK37_PAD_BANK) {
-        pad_bank = (uint8_t)((pad_bank + (buttons_down & (1UL << SMK37_SHIFT) ? BANKS - 1 : 1)) % BANKS);
+        pad_page = (uint8_t)((pad_page + (buttons_down & (1UL << SMK37_SHIFT) ? PAGES - 1 : 1)) % PAGES);
     } else if (id == SMK37_FADER_BANK) {
         fader_bank ^= 1;
     }
     note_last(SMK37_LAST_BUTTON, id, 127);
+}
+
+/* Returns 1 when the pad belongs to the control page. A release follows the
+ * press it belongs to, even after the page has changed. */
+static int transport(unsigned id, int value)
+{
+    unsigned at = id - TRANSPORT_FIRST, bit = at < SMK37_TRANSPORTS ? 1U << at : 0;
+    if (transport_down & bit) {
+        if (value <= 0) {
+            transport_down &= (uint8_t)~bit;
+            send(0xb0U | CH_BUTTONS, CC_TRANSPORT + at, 0);
+        }
+        return 1;
+    }
+    if (pad_page != TRANSPORT_PAGE) return 0;
+    if (bit && value > 0) {
+        transport_down |= (uint8_t)bit;
+        send(0xb0U | CH_BUTTONS, CC_TRANSPORT + at, 127);
+        note_last(SMK37_LAST_TRANSPORT, at, 127);
+    }
+    return 1;
 }
 
 static void wheel(unsigned which, int value)
@@ -128,9 +153,13 @@ void smk37_control_event(unsigned kind, unsigned id, int value)
         if (value > 0) ++presses;
         press(&key_note[id], CH_KEYS, 48U + id + 12U * octave_step - 12U * OCTAVES, value);
     } else if (kind == SMK37_PAD && id < PADS) {
-        unsigned note = PAD_NOTE + PADS * pad_bank + id;
-        press(&pad_note[id], CH_PADS, note, value);
-        if (value > 0) note_last(SMK37_LAST_PAD, PADS * pad_bank + id, value);
+        /* A note that is already sounding is released first. */
+        if (pad_note[id] < 128 && value <= 0) release(&pad_note[id], CH_PADS);
+        else if (!transport(id, value)) {
+            unsigned bank = smk37_pad_bank();
+            press(&pad_note[id], CH_PADS, PAD_NOTE + PADS * bank + id, value);
+            if (value > 0) note_last(SMK37_LAST_PAD, PADS * bank + id, value);
+        }
     } else if (kind == SMK37_PRESSURE && id < PADS) {
         if (pad_note[id] < 128)
             send(0xa0U | CH_PADS, pad_note[id], value < 0 ? 0U : value > 127 ? 127U : (unsigned)value);
@@ -160,6 +189,9 @@ void smk37_controls_panic(void)
 {
     for (unsigned i = 0; i < KEYS; ++i) release(&key_note[i], CH_KEYS);
     for (unsigned i = 0; i < PADS; ++i) release(&pad_note[i], CH_PADS);
+    for (unsigned at = 0; at < SMK37_TRANSPORTS; ++at)
+        if (transport_down & (1U << at)) send(0xb0U | CH_BUTTONS, CC_TRANSPORT + at, 0);
+    transport_down = 0;
     if (pedal_down) send(0xb0U | CH_KEYS, CC_SUSTAIN, 0);
     pedal_down = 0;
     buttons_down = 0;
@@ -170,7 +202,7 @@ void smk37_controls_reset(void)
     memset(key_note, 255, sizeof key_note);
     memset(pad_note, 255, sizeof pad_note);
     octave_step = OCTAVES;
-    pad_bank = fader_bank = pedal_down = fader_seen = wheel_seen = 0;
+    pad_page = transport_down = fader_bank = pedal_down = fader_seen = wheel_seen = 0;
     wheel_value[0] = 64;
     wheel_value[1] = 0;
     buttons_down = 0;
@@ -195,10 +227,11 @@ unsigned smk37_held_notes(uint8_t notes[37])
 }
 unsigned smk37_note_presses(void) { return presses; }
 int smk37_octave(void) { return (int)octave_step - OCTAVES; }
-unsigned smk37_pad_bank(void) { return pad_bank; }
+unsigned smk37_pad_bank(void) { return pad_page > TRANSPORT_PAGE ? pad_page - 1U : 0; }
+unsigned smk37_pad_transport(void) { return pad_page == TRANSPORT_PAGE; }
 unsigned smk37_pads_down(void)
 {
-    unsigned bits = 0;
+    unsigned bits = (unsigned)transport_down << TRANSPORT_FIRST;
     for (unsigned i = 0; i < PADS; ++i)
         if (pad_note[i] < 128) bits |= 1U << i;
     return bits;
@@ -212,7 +245,7 @@ unsigned smk37_last(unsigned *id, int *value, unsigned *revision)
 }
 
 unsigned smk37_fader_bank(void) { return fader_bank; }
-unsigned smk37_pad_steps(void) { return pad_bank != 0; }
+unsigned smk37_pad_steps(void) { return pad_page != 0; }
 unsigned smk37_pad_focus(void) { return 0; }
 unsigned smk37_screen_pad_key(unsigned pad) { return pad; }
 /* The MPC's colours while its profile runs, bank colours otherwise. */
@@ -220,11 +253,19 @@ uint32_t smk37_pad_color(unsigned pad, unsigned lit)
 {
     static const uint32_t idle[BANKS] = {0x040804, 0x040410, 0x100804, 0x100410};
     static const uint32_t hit[BANKS] = {0x183010, 0x101838, 0x382008, 0x381038};
+    unsigned bank = smk37_pad_bank();
+    if (pad_page == TRANSPORT_PAGE) {
+        static const uint32_t colors[SMK37_TRANSPORTS] = {
+            0x103800, 0x301800, 0x380000, 0x101018, 0x101018, 0x302800, 0x302800, 0x002830};
+        unsigned at = pad - TRANSPORT_FIRST;
+        if (at >= SMK37_TRANSPORTS) return 0;
+        return lit ? 0x383838U : colors[at];
+    }
     if (mpc_active()) {
-        const uint8_t *c = mpc_state()->pad_rgb[pad_bank][pad & 15U];
+        const uint8_t *c = mpc_state()->pad_rgb[bank][pad & 15U];
         return lit ? 0x303030U : ((uint32_t)(c[0] >> 1) << 16) | ((uint32_t)(c[1] >> 1) << 8) | (c[2] >> 1);
     }
-    return lit ? hit[pad_bank] : idle[pad_bank];
+    return lit ? hit[bank] : idle[bank];
 }
 
 /* Hooks the SDK and the routing code expect from the panel. */

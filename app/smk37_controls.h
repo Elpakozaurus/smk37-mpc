@@ -9,7 +9,10 @@ enum { SMK37_BUTTON, SMK37_KEY, SMK37_PRESSURE, SMK37_PAD,
 enum { SMK37_SHIFT = 0, SMK37_FADER_BANK = 1, SMK37_OCT_DOWN = 4, SMK37_OCT_UP = 5,
        SMK37_PAD_BANK = 7, SMK37_PLAY = 16, SMK37_REC = 17, SMK37_BUTTONS = 18 };
 enum { SMK37_LAST_NONE, SMK37_LAST_KNOB, SMK37_LAST_FADER, SMK37_LAST_PAD,
-       SMK37_LAST_BUTTON, SMK37_LAST_WHEEL, SMK37_LAST_PEDAL };
+       SMK37_LAST_BUTTON, SMK37_LAST_WHEEL, SMK37_LAST_PEDAL, SMK37_LAST_TRANSPORT };
+/* Lower pad row, left to right, while the pads are on the transport page. */
+enum { SMK37_T_PLAY, SMK37_T_STOP, SMK37_T_REC, SMK37_T_BACK, SMK37_T_FORWARD,
+       SMK37_T_LEFT, SMK37_T_RIGHT, SMK37_T_UNDO, SMK37_TRANSPORTS };
 
 void smk37_controls_reset(void);
 void smk37_control_event(unsigned kind, unsigned id, int value);
@@ -23,6 +26,7 @@ unsigned smk37_held_notes(uint8_t notes[37]);
 unsigned smk37_note_presses(void);  /* grows on every key press */
 int smk37_octave(void);
 unsigned smk37_pad_bank(void);
+unsigned smk37_pad_transport(void); /* 1: pads are transport buttons */
 unsigned smk37_pads_down(void);     /* bit per pad */
 unsigned smk37_last(unsigned *id, int *value, unsigned *revision);
 
