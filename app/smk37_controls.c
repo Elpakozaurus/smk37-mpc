@@ -1,30 +1,47 @@
 /* SPDX-License-Identifier: GPL-3.0-only WITH GPL-3.0-linking-exception
  * SMK-37 as a MIDI controller: panel events in, MIDI out. The built-in
- * instrument is left silent. MIDI map: docs/controller-midi.md. */
+ * instrument is left silent. Controls: docs/controller-midi.md. */
 #include "smk37_controls.h"
+#include "arp.h"
+#include "chord.h"
 #include "mpc.h"
 #include <string.h>
 
-/* PAD/STEP walks the pages: A, control, B, C, D. The second press after power
- * on reaches the control page, as the second bank does on the stock keyboard. */
-enum { KEYS = 37, PADS = 16, BANKS = 4, PAGES = BANKS + 1, TRANSPORT_PAGE = 1, OCTAVES = 3, QUEUE = 128 };
-/* First pad id of the row with the transport symbols printed under it. */
-enum { TRANSPORT_FIRST = 0 };
+enum { KEYS = 37, PADS = 16, BANKS = 4, OCTAVES = 3, QUEUE = 256, VOICES = 6 };
+/* PAD BANK walks the pages: A, control, B, C, D. */
+enum { PAGES = BANKS + 1, CONTROL_PAGE = 1 };
 /* Zero based MIDI channels. */
-enum { CH_KEYS = 0, CH_PADS = 9, CH_BUTTONS = 15 };
-enum { CC_MOD = 1, CC_FADER = 20, CC_BUTTON = 20, CC_SUSTAIN = 64, CC_ENCODER = 70, CC_TRANSPORT = 40, PAD_NOTE = 36 };
+enum { CH_PADS = 9, CH_BUTTONS = 15 };
+enum { CC_MOD = 1, CC_FADER = 20, CC_BUTTON = 20, CC_CONTROL = 40, CC_SUSTAIN = 64,
+       CC_ENCODER = 70, PAD_NOTE = 36, KEY_LOW = 48 };
+#define BIT_OF(x) (1UL << (x))
 
-static uint8_t key_note[KEYS], pad_note[PADS];
-static uint8_t octave_step, pad_page, transport_down, fader_bank, pedal_down, fader_seen, wheel_seen;
-static uint8_t wheel_value[2];
-static uint32_t buttons_down;
-static unsigned presses, last_kind, last_id, last_revision;
-static int last_value;
+/* What each held key started, so the release matches whatever changed since. */
+static struct { uint8_t count, channel, arpeggiated, notes[VOICES]; } key[KEYS];
+static uint8_t pad_note[PADS], sounding[16][128];
+static uint8_t octave_step, page, knob_bank, fader_bank, key_channel;
+static uint8_t arp_on, repeat_on, chord_on, scale_on, full_level, levels_on, bt_on;
+static uint8_t scale_root, scale_type, levels_note, pedal_down, fader_seen, wheel_seen;
+static uint8_t wheel_value[2], shape[VOICES], shape_size, chord_keys[VOICES], chord_count;
+static uint8_t repeat_velocity[PADS];
+static uint16_t control_down;
+static uint32_t buttons_down, buttons_used, tap_at, now_ms;
+static unsigned presses, status_revision;
+static char status[24];
 
 static struct { uint8_t bytes[3], length, ports; } queue[QUEUE];
 static unsigned head, tail;
 
-void smk37_midi_flush(void)
+static const uint16_t scales[] = {0xab5 /* major */, 0x5ad /* minor */, 0x9ad /* harmonic */,
+    0x6ad /* dorian */, 0x6b5 /* mixolydian */, 0x295 /* pentatonic */, 0x4a9 /* minor penta */,
+    0x4e9 /* blues */};
+static const char *const scale_names[] = {"MAJOR", "MINOR", "HARMONIC", "DORIAN", "MIXOLYDIAN",
+    "PENTA MAJ", "PENTA MIN", "BLUES"};
+enum { SCALES = sizeof scales / sizeof *scales };
+
+/* ---------------------------------------------------------------- output */
+
+static void flush(void)
 {
     while (tail != head) {
         unsigned ready = fm1_midi_ready_ports();
@@ -38,84 +55,385 @@ void smk37_midi_flush(void)
     }
 }
 
-static void send(unsigned status, unsigned a, unsigned b)
+static void send(unsigned message, unsigned a, unsigned b)
 {
     unsigned next = (head + 1U) % QUEUE;
     if (next != tail) {
-        queue[head].bytes[0] = (uint8_t)status;
+        queue[head].bytes[0] = (uint8_t)message;
         queue[head].bytes[1] = (uint8_t)(a & 127U);
         queue[head].bytes[2] = (uint8_t)(b & 127U);
-        queue[head].length = (status & 0xf0U) == 0xd0U ? 2 : 3;
+        queue[head].length = (message & 0xf0U) == 0xd0U ? 2 : 3;
         queue[head].ports = (uint8_t)fm1_midi_ready_ports();
         head = next;
     }
-    smk37_midi_flush();
+    flush();
 }
 
-static void note_last(unsigned kind, unsigned id, int value)
+/* Chords may share notes: a note ends with its last holder. */
+static void note_on(unsigned channel, unsigned note, unsigned velocity)
 {
-    last_kind = kind;
-    last_id = id;
-    last_value = value;
-    ++last_revision;
+    if (sounding[channel][note]++) send(0x80U | channel, note, 0);
+    send(0x90U | channel, note, velocity);
+}
+static void note_off(unsigned channel, unsigned note)
+{
+    if (sounding[channel][note] && !--sounding[channel][note]) send(0x80U | channel, note, 0);
+}
+static void arp_note(unsigned channel, unsigned note, unsigned velocity)
+{
+    if (velocity) note_on(channel, note, velocity);
+    else note_off(channel, note);
 }
 
-/* The note sent at press time is released, whatever the octave or bank is now. */
-static void release(uint8_t *held, unsigned channel)
+/* ---------------------------------------------------------------- status */
+
+static void say_more(const char *words)
 {
-    if (*held < 128) send(0x80U | channel, *held, 0);
-    *held = 255;
+    unsigned n = (unsigned)strlen(status);
+    while (*words && n + 1U < sizeof status) status[n++] = *words++;
+    status[n] = 0;
 }
 
-static void press(uint8_t *held, unsigned channel, unsigned note, int velocity)
+static void say(const char *words)
 {
-    release(held, channel);
-    if (velocity <= 0 || note > 127) return;
-    send(0x90U | channel, note, velocity > 127 ? 127U : (unsigned)velocity);
-    *held = (uint8_t)note;
+    status[0] = 0;
+    say_more(words);
+    ++status_revision;
+}
+
+static void add_number(int value)
+{
+    char digits[12];
+    unsigned n = sizeof digits - 1, magnitude = value < 0 ? 0U - (unsigned)value : (unsigned)value;
+    digits[n] = 0;
+    do {
+        digits[--n] = (char)('0' + magnitude % 10U);
+        magnitude /= 10U;
+    } while (magnitude);
+    if (value < 0) digits[--n] = '-';
+    say_more(digits + n);
+}
+
+static void say_number(const char *words, int value, const char *after)
+{
+    say(words);
+    add_number(value);
+    say_more(after);
+}
+
+static void say_pair(const char *words, const char *after)
+{
+    say(words);
+    say_more(after);
+}
+
+/* ---------------------------------------------------------------- keys */
+
+static unsigned in_scale(unsigned note)
+{
+    return (scales[scale_type] >> ((note + 12U - scale_root) % 12U)) & 1U;
+}
+
+/* The nearest scale note at or below, else above. */
+static unsigned snap(unsigned note)
+{
+    for (unsigned down = 0; down <= 2 && down <= note; ++down)
+        if (in_scale(note - down)) return note - down;
+    while (note < 127 && !in_scale(note)) ++note;
+    return note;
+}
+
+static unsigned build(unsigned note, uint8_t notes[VOICES])
+{
+    if (scale_on) note = snap(note);
+    if (!chord_on) {
+        notes[0] = (uint8_t)note;
+        return 1;
+    }
+    unsigned count = 0;
+    if (shape_size) { /* the memorised shape, moved to this key */
+        for (unsigned i = 0; i < shape_size; ++i) {
+            unsigned n = note + shape[i];
+            if (scale_on) n = snap(n);
+            if (n <= 127 && (!count || notes[count - 1] != n)) notes[count++] = (uint8_t)n;
+        }
+    } else if (scale_on) { /* triad of the scale: every other scale note */
+        unsigned step = 0;
+        for (unsigned n = note; n <= 127 && count < 3; ++n)
+            if (in_scale(n) && !(step++ & 1U)) notes[count++] = (uint8_t)n;
+    } else {
+        static const uint8_t major[3] = {0, 4, 7};
+        for (unsigned i = 0; i < 3; ++i)
+            if (note + major[i] <= 127) notes[count++] = (uint8_t)(note + major[i]);
+    }
+    return count;
+}
+
+static void key_up(unsigned id)
+{
+    for (unsigned i = 0; i < key[id].count; ++i)
+        if (key[id].arpeggiated) arp_remove(key[id].channel, key[id].notes[i]);
+        else note_off(key[id].channel, key[id].notes[i]);
+    key[id].count = 0;
+}
+
+/* ARP held: the words of the upper printed row under the keys. */
+static void arp_key(unsigned id)
+{
+    if (id <= 5) {
+        static const uint8_t modes[6] = {ARP_UP, ARP_DOWN, ARP_INCL, ARP_EXCL, ARP_RAND, ARP_ORDER};
+        arp.mode = modes[id];
+        say_pair("ARP ", arp_mode_name(arp.mode));
+    } else if (id == 6) {
+        arp.repeats = (uint8_t)(arp.repeats % 4U + 1U);
+        say_number("ARP REPEAT ", arp.repeats, "");
+    } else if (id == 7) {
+        arp.octaves = (uint8_t)(arp.octaves % 4U + 1U);
+        say_number("ARP OCTAVES ", arp.octaves, "");
+    } else if (id == 8) {
+        arp_set_latch(!arp.latch);
+        say(arp.latch ? "LATCH ON" : "LATCH OFF");
+    } else if (id == 9 || id == 10) {
+        if (id == 9 && arp.gate < 100) arp.gate += 10;
+        if (id == 10 && arp.gate > 10) arp.gate -= 10;
+        say_number("GATE ", arp.gate, "%");
+    } else if (id == 11) {
+        uint32_t gap = now_ms - tap_at;
+        if (tap_at && gap >= 250 && gap <= 2000) arp.bpm = (uint16_t)((60000U + gap / 2) / gap);
+        tap_at = now_ms | 1U;
+        say_number("TAP ", arp.bpm, "");
+    } else if (id == 12 || id == 13) {
+        if (id == 12 && arp.swing < 75) arp.swing += 5;
+        if (id == 13 && arp.swing > 50) arp.swing -= 5;
+        say_number("SWING ", arp.swing, "%");
+    } else if (id == 14 || id == 15) {
+        if (id == 14 && arp.bpm < 240) ++arp.bpm;
+        if (id == 15 && arp.bpm > 30) --arp.bpm;
+        say_number("TEMPO ", arp.bpm, "");
+    } else if (id == 16) {
+        arp.sync = !arp.sync;
+        say(arp.sync ? "SYNC ON" : "SYNC OFF");
+    } else if (id >= 24 && id < 24 + ARP_RATES) {
+        arp.rate = (uint8_t)(id - 24);
+        say_pair("RATE ", arp_rate_name(arp.rate));
+    }
+}
+
+static void defaults(void)
+{
+    arp_on = repeat_on = chord_on = scale_on = full_level = levels_on = 0;
+    key_channel = scale_root = scale_type = shape_size = 0;
+    octave_step = OCTAVES;
+    arp_reset(arp_note);
+}
+
+/* GLOBE held: the lower printed row (channels, scale root, reset). */
+static void globe_key(unsigned id)
+{
+    if (id < 16) {
+        smk37_controls_panic();
+        key_channel = (uint8_t)id;
+        say_number("CHANNEL ", (int)id + 1, "");
+    } else if (id >= 24 && id < 36) {
+        scale_root = (uint8_t)(id - 24);
+        say_pair("ROOT ", chord_note_name(scale_root));
+    } else if (id == 36) {
+        smk37_controls_panic();
+        defaults();
+        say("RESET");
+    }
+}
+
+static void key_event(unsigned id, int velocity)
+{
+    key_up(id);
+    if (velocity <= 0) return;
+    if (buttons_down & BIT_OF(SMK37_ARP)) {
+        buttons_used |= BIT_OF(SMK37_ARP);
+        arp_key(id);
+        return;
+    }
+    if (buttons_down & BIT_OF(SMK37_GLOBE)) {
+        globe_key(id);
+        return;
+    }
+    unsigned note = KEY_LOW + id + 12U * octave_step - 12U * OCTAVES;
+    if (note > 127) return;
+    ++presses;
+    if (velocity > 127) velocity = 127;
+    key[id].channel = key_channel;
+    if (buttons_down & BIT_OF(SMK37_CHORD)) { /* playing the shape to store */
+        buttons_used |= BIT_OF(SMK37_CHORD);
+        if (chord_count < VOICES) chord_keys[chord_count++] = (uint8_t)note;
+        key[id].count = 1;
+        key[id].notes[0] = (uint8_t)note;
+        key[id].arpeggiated = 0;
+    } else {
+        key[id].count = (uint8_t)build(note, key[id].notes);
+        key[id].arpeggiated = arp_on;
+    }
+    for (unsigned i = 0; i < key[id].count; ++i)
+        if (key[id].arpeggiated) arp_add(key_channel, key[id].notes[i], (unsigned)velocity);
+        else note_on(key_channel, key[id].notes[i], (unsigned)velocity);
+}
+
+static void store_chord(void)
+{
+    if (chord_count < 2) return;
+    unsigned low = chord_keys[0];
+    for (unsigned i = 1; i < chord_count; ++i)
+        if (chord_keys[i] < low) low = chord_keys[i];
+    for (unsigned i = 0; i < chord_count; ++i) {
+        unsigned step = chord_keys[i] - low, j = i;
+        for (; j && shape[j - 1] > step; --j) shape[j] = shape[j - 1];
+        shape[j] = (uint8_t)step;
+    }
+    shape_size = chord_count;
+    chord_on = 1;
+    say("CHORD SAVED");
+}
+
+/* ---------------------------------------------------------------- pads */
+
+static void control_pad(unsigned at, int down)
+{
+    static const char *const names[SMK37_TRANSPORTS] = {"PLAY", "STOP", "REC", "BAR BACK", "BAR FWD",
+        "STEP BACK", "STEP FWD", "UNDO", "FULL LEVEL", "16 LEVELS", "TAP TEMPO", "METRONOME", "LOOP",
+        "STOP CLIPS", "", "REDO"};
+    send(0xb0U | CH_BUTTONS, CC_CONTROL + at, down ? 127 : 0);
+    if (!down) return;
+    say(names[at]);
+    if (at == SMK37_T_FULL) {
+        full_level = !full_level;
+        say(full_level ? "FULL LEVEL ON" : "FULL LEVEL OFF");
+    } else if (at == SMK37_T_LEVELS) {
+        levels_on = !levels_on;
+        say(levels_on ? "16 LEVELS ON" : "16 LEVELS OFF");
+    }
+}
+
+/* The pad id is also the control number: ids 0-7 are taken to be the row with
+ * the printed symbols. */
+static void pad_event(unsigned id, int velocity)
+{
+    unsigned bit = 1U << id;
+    if (control_down & bit) {
+        if (velocity <= 0) {
+            control_down &= (uint16_t)~bit;
+            control_pad(id, 0);
+        }
+        return;
+    }
+    if (pad_note[id] < 128) {
+        note_off(CH_PADS, pad_note[id]);
+        pad_note[id] = 255;
+    }
+    if (velocity <= 0) return;
+    if (buttons_down & BIT_OF(SMK37_SCALE)) {
+        buttons_used |= BIT_OF(SMK37_SCALE);
+        if (id < SCALES) {
+            scale_type = (uint8_t)id;
+            scale_on = 1;
+            say_pair("SCALE ", scale_names[id]);
+        }
+        return;
+    }
+    if (page == CONTROL_PAGE) {
+        if (id != SMK37_T_SPARE) {
+            control_down |= (uint16_t)bit;
+            control_pad(id, 1);
+        }
+        return;
+    }
+    unsigned bank = smk37_pad_bank(), note = PAD_NOTE + PADS * bank + id;
+    if (velocity > 127 || full_level) velocity = 127;
+    if (levels_on) { /* one sound, sixteen velocities */
+        note = levels_note;
+        velocity = (int)(id * 8U + 7U);
+    } else {
+        levels_note = (uint8_t)note;
+    }
+    pad_note[id] = (uint8_t)note;
+    repeat_velocity[id] = (uint8_t)velocity;
+    note_on(CH_PADS, note, (unsigned)velocity);
+    static const char *const banks[BANKS] = {" A", " B", " C", " D"};
+    say_number("PAD ", (int)((note - PAD_NOTE) % PADS) + 1, banks[((note - PAD_NOTE) / PADS) % BANKS]);
+}
+
+/* ---------------------------------------------------------------- buttons */
+
+static void toggle(uint8_t *flag, const char *name)
+{
+    *flag = !*flag;
+    say_pair(name, *flag ? " ON" : " OFF");
 }
 
 static void button(unsigned id, int down)
 {
-    uint32_t bit = 1UL << id;
+    uint32_t bit = BIT_OF(id);
     if (!!(buttons_down & bit) == !!down) return;
-    if (down) buttons_down |= bit;
-    else buttons_down &= ~bit;
+    if (down) {
+        buttons_down |= bit;
+        buttons_used &= ~bit;
+    } else {
+        buttons_down &= ~bit;
+    }
     send(0xb0U | CH_BUTTONS, CC_BUTTON + id, down ? 127 : 0);
-    if (!down) return;
-    if ((id == SMK37_OCT_DOWN || id == SMK37_OCT_UP) && !(buttons_down & (1UL << SMK37_SHIFT))) {
-        if ((buttons_down & (1UL << SMK37_OCT_DOWN)) && (buttons_down & (1UL << SMK37_OCT_UP)))
-            octave_step = OCTAVES;
-        else if (id == SMK37_OCT_DOWN && octave_step > 0) --octave_step;
-        else if (id == SMK37_OCT_UP && octave_step < 2 * OCTAVES) ++octave_step;
-    } else if (id == SMK37_PAD_BANK) {
-        pad_page = (uint8_t)((pad_page + (buttons_down & (1UL << SMK37_SHIFT) ? PAGES - 1 : 1)) % PAGES);
+    const uint32_t banks = BIT_OF(SMK37_KNOB_BANK) | BIT_OF(SMK37_FADER_BANK);
+    if (down) {
+        if (id == SMK37_OCT_DOWN || id == SMK37_OCT_UP) {
+            if ((buttons_down & BIT_OF(SMK37_OCT_DOWN)) && (buttons_down & BIT_OF(SMK37_OCT_UP)))
+                octave_step = OCTAVES;
+            else if (id == SMK37_OCT_DOWN && octave_step > 0) --octave_step;
+            else if (id == SMK37_OCT_UP && octave_step < 2 * OCTAVES) ++octave_step;
+            say_number("OCTAVE ", (int)octave_step - OCTAVES, "");
+        } else if ((bit & banks) && (buttons_down & banks) == banks) { /* printed: PAD BANK */
+            static const char *const pages[PAGES] = {"PADS A", "CONTROL", "PADS B", "PADS C", "PADS D"};
+            buttons_used |= banks;
+            page = (uint8_t)((page + 1U) % PAGES);
+            say(pages[page]);
+        } else if (id == SMK37_CHORD) {
+            chord_count = 0;
+        } else if (id == SMK37_BT) {
+            bt_on = !bt_on;
+            (void)fm1_bluetooth_configure(bt_on ? FM1_BT_MIDI | FM1_BT_AUDIO : 0);
+            say(bt_on ? "BLUETOOTH ON" : "BLUETOOTH OFF");
+        } else if (id == SMK37_PREV || id == SMK37_NEXT) {
+            say(id == SMK37_PREV ? "PREV TRACK" : "NEXT TRACK");
+        } else if (id >= SMK37_PLAY && id < SMK37_BUTTONS) {
+            static const char *const names[6] = {"PLAY", "STOP", "REC", "PAD MODE", "PLAY START", "OVERDUB"};
+            say(names[id - SMK37_PLAY]);
+        }
+        return;
+    }
+    /* Modes switch on release, unless the button was used to set something. */
+    if (buttons_used & bit) {
+        if (id == SMK37_CHORD) store_chord();
+        return;
+    }
+    if (id == SMK37_KNOB_BANK) {
+        knob_bank ^= 1;
+        say(knob_bank ? "KNOBS 9-16" : "KNOBS 1-8");
     } else if (id == SMK37_FADER_BANK) {
         fader_bank ^= 1;
+        say(fader_bank ? "FADERS 5-8" : "FADERS 1-4");
+    } else if (id == SMK37_ARP) {
+        smk37_controls_panic();
+        toggle(&arp_on, "ARP");
+    } else if (id == SMK37_NOTE_REPEAT) {
+        toggle(&repeat_on, "NOTE REPEAT");
+    } else if (id == SMK37_SCALE) {
+        toggle(&scale_on, "SCALE");
+        if (scale_on) {
+            say_pair(chord_note_name(scale_root), " ");
+            say_more(scale_names[scale_type]);
+        }
+    } else if (id == SMK37_CHORD) {
+        toggle(&chord_on, "CHORD");
     }
-    note_last(SMK37_LAST_BUTTON, id, 127);
 }
 
-/* Returns 1 when the pad belongs to the control page. A release follows the
- * press it belongs to, even after the page has changed. */
-static int transport(unsigned id, int value)
-{
-    unsigned at = id - TRANSPORT_FIRST, bit = at < SMK37_TRANSPORTS ? 1U << at : 0;
-    if (transport_down & bit) {
-        if (value <= 0) {
-            transport_down &= (uint8_t)~bit;
-            send(0xb0U | CH_BUTTONS, CC_TRANSPORT + at, 0);
-        }
-        return 1;
-    }
-    if (pad_page != TRANSPORT_PAGE) return 0;
-    if (bit && value > 0) {
-        transport_down |= (uint8_t)bit;
-        send(0xb0U | CH_BUTTONS, CC_TRANSPORT + at, 127);
-        note_last(SMK37_LAST_TRANSPORT, at, 127);
-    }
-    return 1;
-}
+/* ---------------------------------------------------------- continuous */
 
 static void wheel(unsigned which, int value)
 {
@@ -126,12 +444,13 @@ static void wheel(unsigned which, int value)
     wheel_value[which] = (uint8_t)value;
     if (first) return; /* Resting position at power on. */
     if (which) {
-        send(0xb0U | CH_KEYS, CC_MOD, (unsigned)value);
+        send(0xb0U | key_channel, CC_MOD, (unsigned)value);
+        say_number("MOD ", value, "");
     } else {
         unsigned bend = value == 127 ? 16383U : (unsigned)value << 7;
-        send(0xe0U | CH_KEYS, bend & 127U, bend >> 7);
+        send(0xe0U | key_channel, bend & 127U, bend >> 7);
+        say_number("PITCH ", value - 64, "");
     }
-    note_last(SMK37_LAST_WHEEL, which, value);
 }
 
 static void fader(unsigned id, int value)
@@ -143,31 +462,27 @@ static void fader(unsigned id, int value)
     if (!first && position[id] == value) return;
     position[id] = (uint8_t)value;
     if (first) return; /* Do not change levels just by powering on. */
-    send(0xb0U | CH_KEYS, CC_FADER + 4U * fader_bank + id, (unsigned)value);
-    note_last(SMK37_LAST_FADER, 4U * fader_bank + id, value);
+    unsigned number = 4U * fader_bank + id;
+    send(0xb0U, CC_FADER + number, (unsigned)value);
+    say_number("FADER ", (int)number + 1, "  ");
+    add_number(value);
 }
 
 void smk37_control_event(unsigned kind, unsigned id, int value)
 {
     if (kind == SMK37_KEY && id < KEYS) {
-        if (value > 0) ++presses;
-        press(&key_note[id], CH_KEYS, 48U + id + 12U * octave_step - 12U * OCTAVES, value);
+        key_event(id, value);
     } else if (kind == SMK37_PAD && id < PADS) {
-        /* A note that is already sounding is released first. */
-        if (pad_note[id] < 128 && value <= 0) release(&pad_note[id], CH_PADS);
-        else if (!transport(id, value)) {
-            unsigned bank = smk37_pad_bank();
-            press(&pad_note[id], CH_PADS, PAD_NOTE + PADS * bank + id, value);
-            if (value > 0) note_last(SMK37_LAST_PAD, PADS * bank + id, value);
-        }
+        pad_event(id, value);
     } else if (kind == SMK37_PRESSURE && id < PADS) {
         if (pad_note[id] < 128)
             send(0xa0U | CH_PADS, pad_note[id], value < 0 ? 0U : value > 127 ? 127U : (unsigned)value);
     } else if (kind == SMK37_ENCODER && id < 8 && value) {
         /* Relative, two's complement: 1..63 clockwise, 127..65 back. */
         int step = value > 63 ? 63 : value < -63 ? -63 : value;
-        send(0xb0U | CH_KEYS, CC_ENCODER + id, (unsigned)step & 127U);
-        note_last(SMK37_LAST_KNOB, id, step);
+        unsigned number = 8U * knob_bank + id;
+        send(0xb0U, CC_ENCODER + number, (unsigned)step & 127U);
+        say_number("KNOB ", (int)number + 1, step > 0 ? " +" : " -");
     } else if (kind == SMK37_FADER && id < 4) {
         fader(id, value);
     } else if (kind == SMK37_FADER && id < 6) {
@@ -176,39 +491,62 @@ void smk37_control_event(unsigned kind, unsigned id, int value)
         unsigned down = value >= 64;
         if (down != pedal_down) {
             pedal_down = (uint8_t)down;
-            send(0xb0U | CH_KEYS, CC_SUSTAIN, down ? 127 : 0);
-            note_last(SMK37_LAST_PEDAL, 0, (int)down);
+            send(0xb0U | key_channel, CC_SUSTAIN, down ? 127 : 0);
+            say(down ? "SUSTAIN ON" : "SUSTAIN OFF");
         }
     } else if (kind == SMK37_BUTTON && id < SMK37_BUTTONS) {
         button(id, value);
     }
 }
 
+void smk37_controls_run(uint32_t now)
+{
+    now_ms = now;
+    arp_host_tempo(mpc_active() ? mpc_state()->bpm10 : 0);
+    if (arp_run(now) && repeat_on) {
+        for (unsigned i = 0; i < PADS; ++i)
+            if (pad_note[i] < 128) {
+                send(0x80U | CH_PADS, pad_note[i], 0);
+                send(0x90U | CH_PADS, pad_note[i], repeat_velocity[i]);
+            }
+    }
+    flush();
+}
+
 /* Lost scanner events could leave notes hanging: release everything. */
 void smk37_controls_panic(void)
 {
-    for (unsigned i = 0; i < KEYS; ++i) release(&key_note[i], CH_KEYS);
-    for (unsigned i = 0; i < PADS; ++i) release(&pad_note[i], CH_PADS);
+    for (unsigned i = 0; i < KEYS; ++i) key_up(i);
+    arp_clear();
+    for (unsigned i = 0; i < PADS; ++i)
+        if (pad_note[i] < 128) {
+            note_off(CH_PADS, pad_note[i]);
+            pad_note[i] = 255;
+        }
     for (unsigned at = 0; at < SMK37_TRANSPORTS; ++at)
-        if (transport_down & (1U << at)) send(0xb0U | CH_BUTTONS, CC_TRANSPORT + at, 0);
-    transport_down = 0;
-    if (pedal_down) send(0xb0U | CH_KEYS, CC_SUSTAIN, 0);
+        if (control_down & (1U << at)) send(0xb0U | CH_BUTTONS, CC_CONTROL + at, 0);
+    control_down = 0;
+    if (pedal_down) send(0xb0U | key_channel, CC_SUSTAIN, 0);
     pedal_down = 0;
-    buttons_down = 0;
 }
 
 void smk37_controls_reset(void)
 {
-    memset(key_note, 255, sizeof key_note);
+    memset(key, 0, sizeof key);
     memset(pad_note, 255, sizeof pad_note);
-    octave_step = OCTAVES;
-    pad_page = transport_down = fader_bank = pedal_down = fader_seen = wheel_seen = 0;
+    memset(sounding, 0, sizeof sounding);
+    head = tail = 0;
+    defaults();
+    page = knob_bank = fader_bank = pedal_down = fader_seen = wheel_seen = 0;
+    bt_on = 1;
+    levels_note = PAD_NOTE;
     wheel_value[0] = 64;
     wheel_value[1] = 0;
-    buttons_down = 0;
-    presses = last_kind = last_id = last_revision = 0;
-    last_value = 0;
-    head = tail = 0;
+    control_down = 0;
+    buttons_down = buttons_used = tap_at = now_ms = 0;
+    chord_count = 0;
+    presses = status_revision = 0;
+    status[0] = 0;
 }
 
 /* The built-in instrument's panel is no longer driven. */
@@ -222,44 +560,45 @@ unsigned smk37_held_notes(uint8_t notes[37])
 {
     unsigned count = 0;
     for (unsigned i = 0; i < KEYS; ++i)
-        if (key_note[i] < 128) notes[count++] = key_note[i];
+        for (unsigned n = 0; n < key[i].count && count < KEYS; ++n) notes[count++] = key[i].notes[n];
     return count;
 }
 unsigned smk37_note_presses(void) { return presses; }
 int smk37_octave(void) { return (int)octave_step - OCTAVES; }
-unsigned smk37_pad_bank(void) { return pad_page > TRANSPORT_PAGE ? pad_page - 1U : 0; }
-unsigned smk37_pad_transport(void) { return pad_page == TRANSPORT_PAGE; }
+unsigned smk37_pad_bank(void) { return page > CONTROL_PAGE ? page - 1U : 0; }
+unsigned smk37_pad_transport(void) { return page == CONTROL_PAGE; }
 unsigned smk37_pads_down(void)
 {
-    unsigned bits = (unsigned)transport_down << TRANSPORT_FIRST;
+    unsigned bits = control_down;
     for (unsigned i = 0; i < PADS; ++i)
         if (pad_note[i] < 128) bits |= 1U << i;
     return bits;
 }
-unsigned smk37_last(unsigned *id, int *value, unsigned *revision)
+unsigned smk37_button_leds(void)
 {
-    *id = last_id;
-    *value = last_value;
-    *revision = last_revision;
-    return last_kind;
+    return (unsigned)(knob_bank << SMK37_KNOB_BANK | fader_bank << SMK37_FADER_BANK |
+                      arp_on << SMK37_ARP | repeat_on << SMK37_NOTE_REPEAT | scale_on << SMK37_SCALE |
+                      chord_on << SMK37_CHORD | bt_on << SMK37_BT);
+}
+const char *smk37_status(unsigned *revision)
+{
+    *revision = status_revision;
+    return status;
 }
 
-unsigned smk37_fader_bank(void) { return fader_bank; }
-unsigned smk37_pad_steps(void) { return pad_page != 0; }
-unsigned smk37_pad_focus(void) { return 0; }
 unsigned smk37_screen_pad_key(unsigned pad) { return pad; }
-/* The MPC's colours while its profile runs, bank colours otherwise. */
 uint32_t smk37_pad_color(unsigned pad, unsigned lit)
 {
     static const uint32_t idle[BANKS] = {0x040804, 0x040410, 0x100804, 0x100410};
     static const uint32_t hit[BANKS] = {0x183010, 0x101838, 0x382008, 0x381038};
     unsigned bank = smk37_pad_bank();
-    if (pad_page == TRANSPORT_PAGE) {
+    if (page == CONTROL_PAGE) {
         static const uint32_t colors[SMK37_TRANSPORTS] = {
-            0x103800, 0x301800, 0x380000, 0x101018, 0x101018, 0x302800, 0x302800, 0x002830};
-        unsigned at = pad - TRANSPORT_FIRST;
-        if (at >= SMK37_TRANSPORTS) return 0;
-        return lit ? 0x383838U : colors[at];
+            0x103800, 0x301800, 0x380000, 0x101018, 0x101018, 0x302800, 0x302800, 0x002830,
+            0x080808, 0x080808, 0x080808, 0x080808, 0x080808, 0x080808, 0, 0x001018};
+        if (lit || (pad == SMK37_T_FULL && full_level) || (pad == SMK37_T_LEVELS && levels_on))
+            return 0x383838U;
+        return colors[pad & 15U];
     }
     if (mpc_active()) {
         const uint8_t *c = mpc_state()->pad_rgb[bank][pad & 15U];

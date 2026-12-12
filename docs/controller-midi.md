@@ -1,52 +1,72 @@
-# SMK-37 controller firmware: what it sends
+# SMK-37 controller firmware
 
-The built-in instrument is silent. Everything below goes to USB and Bluetooth
-MIDI. Channels are numbered from 1.
+The built-in instrument is silent. MIDI goes to USB and Bluetooth. Channels are
+numbered from 1. Button names are the ones printed on the SMK-37 Pro.
+
+## Buttons
+
+| Button | Tap | Hold |
+| --- | --- | --- |
+| KNOB BANK | encoders 1-8 or 9-16 | |
+| FADER BANK | faders 1-4 or 5-8 | |
+| KNOB BANK + FADER BANK ("PAD BANK") | pads: A, control page, B, C, D | |
+| < and > | previous / next track | |
+| OCT- and OCT+ | octave, -3 to +3; both: reset | |
+| ARP | arpeggiator on/off | + key: arpeggiator setting |
+| NOTE REPEAT | held pads retrigger at the arpeggiator rate | |
+| SCALE | keys snap to the scale | + key: root; + pad 1-8: scale |
+| CHORD | one key plays a chord | + keys: store that chord shape |
+| GLOBE | | + key: channel, scale root, reset |
+| BT | Bluetooth on/off | |
+| PLAY, STOP, REC | MPC transport | |
+| SEQ | MPC pad mode: pads, clips, mute, rec arm | |
+| SEQ PLAY | play from the start | |
+| SEQ REC | overdub | |
+
+ARP held, upper printed row under the keys: UP, DOWN, INCL, EXCL, RAND, ORDER,
+REPEAT (1-4), OCT+ (1-4 octaves), LATCH, GATE+, GATE-, TAP, SWING+, SWING-,
+TEMPO+, TEMPO-, SYNC; RATE 1/4 to 1/32T under the keys marked so. SYNC follows
+incoming MIDI clock, or the MPC tempo while its screen is shown.
+
+GLOBE held, lower printed row: CHN 1-16 (channel of keys, wheels and pedal), SC
+C-B (scale root), RESET. PRE 1-8 do nothing.
+
+Scales: major, minor, harmonic minor, dorian, mixolydian, major pentatonic,
+minor pentatonic, blues. With no stored shape CHORD plays a major triad, or the
+scale's triad while SCALE is on.
+
+## Control page (second pad page)
+
+| Pads | Left to right |
+| --- | --- |
+| Lower row, as printed | play, stop (the pause symbol), record, one bar back, one bar forward, fine step back, fine step forward, undo |
+| Upper row | full level, 16 levels, tap tempo, metronome, loop, stop all clips, unused, redo |
+
+Full level and 16 levels act on the keyboard itself. Which pad row the scanner
+numbers first is not yet checked on a keyboard.
+
+## Messages
 
 | Control | Message | Channel |
 | --- | --- | --- |
-| Keys | notes, 48-84 at octave 0, -3 to +3 with OCT- / OCT+ (both: reset) | 1 |
-| Pitch wheel | pitch bend | 1 |
-| Modulation wheel | CC 1 | 1 |
-| Sustain pedal | CC 64 | 1 |
-| Encoders 1-8 | CC 70-77, relative (1-63 up, 127-65 down) | 1 |
-| Faders 1-4 | CC 20-23, or CC 24-27 after FADER BANK | 1 |
-| Pads | notes from 36, 16 per bank A-D | 10 |
-| Lower pad row on the control page | CC 40-47, 127 down and 0 up | 16 |
-| Pad pressure | polyphonic aftertouch | 10 |
+| Keys | notes, 48-84 at octave 0 | 1, or as set with GLOBE |
+| Pitch wheel, modulation, sustain | bend, CC 1, CC 64 | as keys |
+| Encoders | CC 70-85, relative (1-63 up, 127-65 down) | 1 |
+| Faders | CC 20-27 | 1 |
+| Pads | notes from 36, 16 per bank A-D; polyphonic aftertouch | 10 |
 | Buttons | CC 20 + button number, 127 down and 0 up | 16 |
+| Control page pads | CC 40-55, 127 down and 0 up | 16 |
 
-Button numbers: 0 SHIFT, 1 FADER BANK, 2 HOME, 3 SAVE, 4 OCT-, 5 OCT+,
-6 ARP, 7 PAD/STEP, 8 SCL, 9 ENV/LFO, 10 GLO, 11 BT, 12 unconfirmed, 13 EDIT,
-14 FX, 15 SEQ, 16 PLAY, 17 REC. Taken from the SDK's scanner tables; not yet
-checked on a keyboard.
-
-SHIFT with OCT- or OCT+ sends the buttons only and leaves the octave alone.
-
-## With the MPC profile (mpc/SMK37 MPC)
-
-| Control | In the MPC |
-| --- | --- |
-| PLAY, SHIFT+PLAY | play/pause from start, stop |
-| REC, SHIFT+REC | record, overdub |
-| SCL | loop on/off |
-| EDIT, SHIFT+EDIT | undo, redo |
-| SHIFT+OCT- / OCT+ | previous / next track |
-| Encoders | Q-Links, finer with SHIFT |
-| FX | encoders drive Q-Links 1-8 or 9-16 |
-| Faders, both banks | volume of tracks 1-8; a fader acts once it reaches the current level |
-| SEQ, SHIFT+SEQ | pad mode: MPC pads, clips, mute, rec arm |
-| Pads in MPC pads mode | MPC pads, banks A-D |
-| Control page: play, stop, record | play from here, stop, record (SHIFT: overdub) |
-| Control page: back, forward | one bar back, forward |
-| Control page: left, right | one TC step back, forward (SHIFT: previous, next track) |
-| Control page: undo | undo (SHIFT: redo) |
-
-PAD/STEP walks through bank A, the control page, then B, C and D; SHIFT+PAD/STEP
-goes back. On the control page the lower pads follow the symbols printed under
-them (CC 40 play, 41 the pause symbol used as stop, 42 record, 43 back, 44
-forward, 45 left, 46 right, 47 undo) and the upper row does nothing. Which pad
-row the scanner numbers first is not yet checked on a keyboard.
+Button numbers, the panel read left to right: 0 KNOB BANK, 1 FADER BANK, 2 <,
+3 >, 4 OCT-, 5 OCT+, 6 ARP, 7 NOTE REPEAT, 8 SCALE, 9 CHORD, 10 GLOBE, 11 BT,
+12 PLAY, 13 STOP, 14 REC, 15 SEQ, 16 SEQ PLAY, 17 SEQ REC.
 
 Faders and wheels send nothing until first moved after power on. Incoming notes
 are ignored; the MPC screen uses SysEx (mpc-protocol.md).
+
+## With the MPC profile (mpc/SMK37 MPC)
+
+Encoders drive Q-Links 1-16. Faders set the volume of tracks 1-8; a fader acts
+once it reaches the current level. Pads are MPC pads A-D, or clips, mute and
+rec arm for the first 16 (SEQ). The transport buttons, track arrows and control
+page do what their names say.

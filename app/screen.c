@@ -52,7 +52,7 @@ static const struct { char letter; uint8_t shape[5]; } lower[] = {
 
 /* Everything on the screen; a changed part repaints its rows. */
 struct model {
-    char header[40], chord[CHORD_NAME_SIZE], notes[40], status[24];
+    char header[24], flags[24], chord[CHORD_NAME_SIZE], notes[40], status[24];
     uint8_t mpc;
 };
 static struct model shown;
@@ -147,6 +147,7 @@ static void append_number(char *out, unsigned size, int value)
 static void draw_local(void)
 {
     text(8, 10, shown.header, 1, DIM);
+    text(128, 10, shown.flags, 1, AMBER);
     fill(0, 28, 240, 1, PANEL);
     if (shown.chord[0]) music(62, shown.chord, 8, TEXT);
     else if (!shown.notes[0]) big(78, "SMK37", 5, DIM);
@@ -165,7 +166,7 @@ static void draw_mpc(void)
         append_number(digits, sizeof digits, m->number);
         text(74, 14, digits, 1, DIM);
     }
-    text(150, 14, shown.header, 1, DIM);
+    text(132, 14, shown.header, 1, DIM);
     text(8, 32, m->track[0] ? m->track : "CONNECTED", 2, TEXT);
     fill(0, 62, 240, 90, PANEL);
     if (shown.chord[0]) {
@@ -173,6 +174,8 @@ static void draw_mpc(void)
         music(74, shown.chord, 6, TEXT);
         music(128, shown.notes, 2, ACCENT);
     } else {
+        /* A setting changed on the keyboard shows over the parameter. */
+        if (shown.status[0]) big(128, shown.status, 2, AMBER);
         text(8, 72, m->param, 2, ACCENT);
         text(8, 104, m->value, strlen(m->value) > 9 ? 3 : 4, TEXT);
     }
@@ -217,71 +220,35 @@ static void describe_header(struct model *m)
 {
     int octave = smk37_octave();
     static const char banks[] = "ABCD";
+    static const char *const modes[MPC_MODES] = {"PADS ", "CLIPS", "MUTE", "ARM"};
     char bank[2] = {banks[smk37_pad_bank() & 3U], 0};
-    if (!m->mpc) {
-        append(m->header, sizeof m->header, "OCT ");
-        if (octave > 0) append(m->header, sizeof m->header, "+");
-        append_number(m->header, sizeof m->header, octave);
-        append(m->header, sizeof m->header, smk37_pad_transport() ? "   CONTROL" : "   PADS ");
-        if (!smk37_pad_transport()) append(m->header, sizeof m->header, bank);
-        append(m->header, sizeof m->header, smk37_fader_bank() ? "   FADERS 5-8" : "   FADERS 1-4");
+    unsigned mode = m->mpc ? mpc_state()->pad_mode : MPC_MODE_PADS, on = smk37_button_leds();
+    append(m->header, sizeof m->header, "OCT ");
+    if (octave > 0) append(m->header, sizeof m->header, "+");
+    append_number(m->header, sizeof m->header, octave);
+    append(m->header, sizeof m->header, " ");
+    if (smk37_pad_transport()) {
+        append(m->header, sizeof m->header, "CTRL");
     } else {
-        append(m->header, sizeof m->header, "OCT ");
-        if (octave > 0) append(m->header, sizeof m->header, "+");
-        append_number(m->header, sizeof m->header, octave);
-        static const char *const modes[MPC_MODES] = {" PADS ", " CLIPS", " MUTE", " ARM"};
-        unsigned mode = mpc_state()->pad_mode;
-        if (smk37_pad_transport()) {
-            append(m->header, sizeof m->header, " CTRL");
-        } else {
-            append(m->header, sizeof m->header, modes[mode]);
-            if (mode == MPC_MODE_PADS) append(m->header, sizeof m->header, bank);
-        }
+        append(m->header, sizeof m->header, modes[mode]);
+        if (mode == MPC_MODE_PADS) append(m->header, sizeof m->header, bank);
     }
+    if (on & (1U << SMK37_ARP)) append(m->flags, sizeof m->flags, "ARP ");
+    if (on & (1U << SMK37_NOTE_REPEAT)) append(m->flags, sizeof m->flags, "RPT ");
+    if (on & (1U << SMK37_CHORD)) append(m->flags, sizeof m->flags, "CHD ");
+    if (on & (1U << SMK37_SCALE)) append(m->flags, sizeof m->flags, "SCL");
 }
 
-/* "KNOB 3 +1", "FADER 1 90", "PAD B07": the control touched last. */
+/* The control touched last stays for two seconds. */
 static void describe_last(struct model *m, uint32_t now)
 {
-    static const char *const buttons[SMK37_BUTTONS] = {"SHIFT", "FADER BANK", "HOME", "SAVE", "OCT -", "OCT +",
-        "ARP", "PAD BANK", "SCL", "ENV", "GLO", "BT", "BUTTON 13", "EDIT", "FX", "SEQ", "PLAY", "REC"};
-    unsigned id, revision;
-    int value;
-    unsigned kind = smk37_last(&id, &value, &revision);
+    unsigned revision;
+    const char *words = smk37_status(&revision);
     if (revision != seen_last) {
         seen_last = revision;
         status_at = now;
     }
-    if (kind == SMK37_LAST_NONE || now - status_at >= 2000U) return;
-    if (kind == SMK37_LAST_KNOB) {
-        append(m->status, sizeof m->status, "KNOB ");
-        append_number(m->status, sizeof m->status, (int)id + 1);
-        append(m->status, sizeof m->status, value > 0 ? "  +" : "  ");
-        append_number(m->status, sizeof m->status, value);
-    } else if (kind == SMK37_LAST_FADER) {
-        append(m->status, sizeof m->status, "FADER ");
-        append_number(m->status, sizeof m->status, (int)id + 1);
-        append(m->status, sizeof m->status, "  ");
-        append_number(m->status, sizeof m->status, value);
-    } else if (kind == SMK37_LAST_PAD) {
-        char name[5] = {'A', 0, 0, 0, 0};
-        name[0] = (char)('A' + (id / 16U) % 4U);
-        name[1] = (char)('0' + (id % 16U + 1U) / 10U);
-        name[2] = (char)('0' + (id % 16U + 1U) % 10U);
-        append(m->status, sizeof m->status, "PAD ");
-        append(m->status, sizeof m->status, name);
-    } else if (kind == SMK37_LAST_TRANSPORT && id < SMK37_TRANSPORTS) {
-        static const char *const names[SMK37_TRANSPORTS] = {
-            "PLAY", "STOP", "REC", "BAR BACK", "BAR FWD", "STEP BACK", "STEP FWD", "UNDO"};
-        append(m->status, sizeof m->status, names[id]);
-    } else if (kind == SMK37_LAST_BUTTON && id < SMK37_BUTTONS) {
-        append(m->status, sizeof m->status, buttons[id]);
-    } else if (kind == SMK37_LAST_WHEEL) {
-        append(m->status, sizeof m->status, id ? "MOD  " : "PITCH  ");
-        append_number(m->status, sizeof m->status, id ? value : value - 64);
-    } else if (kind == SMK37_LAST_PEDAL) {
-        append(m->status, sizeof m->status, value ? "SUSTAIN ON" : "SUSTAIN OFF");
-    }
+    if (revision && now - status_at < 2000U) append(m->status, sizeof m->status, words);
 }
 
 /* The chord follows every key press at once. Releasing keys one by one must
@@ -340,6 +307,7 @@ static void refresh(uint32_t now)
         dirty = (1U << BANDS) - 1U;
     } else if (m.mpc) {
         const struct mpc_view *v = mpc_state();
+        if (strcmp(m.status, shown.status)) mark(62, 90);
         if (strcmp(m.header, shown.header) || v->revision[MPC_AREA_TRACK] != remote.revision[MPC_AREA_TRACK])
             mark(0, 62);
         if (v->revision[MPC_AREA_PARAM] != remote.revision[MPC_AREA_PARAM] ||
@@ -348,7 +316,7 @@ static void refresh(uint32_t now)
         if (v->revision[MPC_AREA_MIXER] != remote.revision[MPC_AREA_MIXER]) mark(152, 50);
         if (v->revision[MPC_AREA_TRANSPORT] != remote.revision[MPC_AREA_TRANSPORT]) mark(202, 38);
     } else {
-        if (strcmp(m.header, shown.header)) mark(0, 29);
+        if (strcmp(m.header, shown.header) || strcmp(m.flags, shown.flags)) mark(0, 29);
         if (strcmp(m.chord, shown.chord) || strcmp(m.notes, shown.notes)) mark(29, 167);
         if (strcmp(m.status, shown.status)) mark(196, 44);
     }
@@ -356,12 +324,15 @@ static void refresh(uint32_t now)
     remote = *mpc_state();
 }
 
-/* PLAY and REC follow the MPC; a held pad lights up. */
+/* Button LEDs show the modes that are on; PLAY and REC follow the MPC. */
 static void lights(void)
 {
     unsigned flags = shown.mpc ? remote.flags : 0, pads = smk37_pads_down();
-    fm1_led_set(12, !!(flags & MPC_PLAYING));
-    fm1_led_set(13, !!(flags & (MPC_RECORDING | MPC_OVERDUB)));
+    unsigned leds = smk37_button_leds();
+    if (flags & MPC_PLAYING) leds |= 1U << SMK37_PLAY;
+    if (flags & MPC_RECORDING) leds |= 1U << SMK37_REC;
+    if (flags & MPC_OVERDUB) leds |= 1U << SMK37_SEQ_REC;
+    for (unsigned i = 0; i < SMK37_BUTTONS; ++i) smk37_led(i, !!(leds & (1U << i)));
     for (unsigned i = 0; i < 16; ++i) fm1_led_set(14 + i, !!(pads & (1U << i)));
 }
 
@@ -405,7 +376,7 @@ void groove_screen_control(void)
 {
     struct fm1_controls panel;
     fm1_controls_read(&panel);
-    smk37_midi_flush();
+    smk37_controls_run(fm1_millis());
     refresh(fm1_millis());
     lights();
     paint();

@@ -1,8 +1,9 @@
 /* Runs the controller and its screen on a computer with a stand-in SDK.
  * cc -DFM1_HOST_TEST -Iapp -Isdk/include -Wall -Wextra -Werror \
- *    app/screen.c app/smk37_controls.c app/chord.c app/mpc.c tests/controller_test.c
+ *    app/screen.c app/smk37_controls.c app/arp.c app/chord.c app/mpc.c tests/controller_test.c
  * With an argument, writes screen frames (RGB565) to that directory. */
 #include "fm1.h"
+#include "arp.h"
 #include "mpc.h"
 #include "smk37_controls.h"
 #include <assert.h>
@@ -15,7 +16,7 @@ void groove_screen_control(void);
 static uint32_t now;
 static uint16_t screen[240 * 240];
 static uint8_t sent[512][3];
-static unsigned sent_count, busy, leds[41];
+static unsigned sent_count, busy, leds[41], lamps, bluetooth = 99;
 
 uint32_t fm1_millis(void) { return now; }
 void fm1_control_request(void) {}
@@ -23,6 +24,8 @@ void fm1_controls_init(void) {}
 void fm1_controls_read(struct fm1_controls *out) { smk37_controls_snapshot(out); }
 void fm1_led_set(unsigned key, int on) { assert(key < 41); leds[key] = (unsigned)on; }
 void fm1_screen_init(void) {}
+void smk37_led(unsigned id, unsigned on) { assert(id < 18); lamps = on ? lamps | (1U << id) : lamps & ~(1U << id); }
+int fm1_bluetooth_configure(unsigned features) { bluetooth = features; return 0; }
 int fm1_screen_pending(void) { return 0; }
 int fm1_screen_submit(unsigned x, unsigned y, unsigned w, unsigned h, uint16_t *p, size_t n)
 {
@@ -55,11 +58,32 @@ static void expect(unsigned status, unsigned a, unsigned b)
 }
 static void nothing(void) { assert(!sent_count); }
 static void key(unsigned id, int velocity) { smk37_control_event(SMK37_KEY, id, velocity); }
-static void tap(unsigned button)
+static void hold(unsigned button) { smk37_control_event(SMK37_BUTTON, button, 1); sent_count = 0; }
+static void let(unsigned button) { smk37_control_event(SMK37_BUTTON, button, 0); sent_count = 0; }
+static void tap(unsigned button) { hold(button); let(button); }
+static void pad_bank(void)
 {
-    smk37_control_event(SMK37_BUTTON, button, 1);
-    smk37_control_event(SMK37_BUTTON, button, 0);
-    sent_count = 0;
+    hold(SMK37_KNOB_BANK); hold(SMK37_FADER_BANK);
+    let(SMK37_KNOB_BANK); let(SMK37_FADER_BANK);
+}
+static void strike(unsigned id) { key(id, 90); key(id, 0); }
+static void modified(unsigned button, unsigned id) { hold(button); strike(id); let(button); nothing(); }
+static const char *status(void) { unsigned r; return smk37_status(&r); }
+/* Count note-ons sent while time passes; notes receives the first eight. */
+static unsigned play(unsigned ms, uint8_t notes[8])
+{
+    unsigned count = 0;
+    for (unsigned t = 0; t < ms; t += 5) {
+        now += 5;
+        groove_screen_control();
+        for (unsigned i = 0; i < sent_count; ++i)
+            if ((sent[i][0] & 0xf0) == 0x90) {
+                if (count < 8) notes[count] = sent[i][1];
+                ++count;
+            }
+        sent_count = 0;
+    }
+    return count;
 }
 static void frame(const char *dir, const char *name)
 {
@@ -81,9 +105,11 @@ static void sysex(unsigned type, const char *data, unsigned n)
 int main(int argc, char **argv)
 {
     const char *dir = argc > 1 ? argv[1] : NULL;
+    uint8_t notes[8];
     groove_screen_init();
     run(100);
     nothing();
+    assert(lamps == 1U << SMK37_BT);
 
     /* Keys: note 48 is the lowest; a release matches its press after OCT. */
     key(0, 100); expect(0x90, 48, 100);
@@ -93,39 +119,46 @@ int main(int argc, char **argv)
     tap(SMK37_OCT_DOWN);
     for (unsigned i = 0; i < 6; ++i) tap(SMK37_OCT_DOWN);
     assert(smk37_octave() == -3);
-    smk37_control_event(SMK37_BUTTON, SMK37_OCT_DOWN, 1);
-    smk37_control_event(SMK37_BUTTON, SMK37_OCT_UP, 1);
+    hold(SMK37_OCT_DOWN); hold(SMK37_OCT_UP);
     assert(smk37_octave() == 0);
-    smk37_control_event(SMK37_BUTTON, SMK37_OCT_DOWN, 0);
-    smk37_control_event(SMK37_BUTTON, SMK37_OCT_UP, 0);
-    sent_count = 0;
+    let(SMK37_OCT_DOWN); let(SMK37_OCT_UP);
 
-    /* Pads: channel 10, four banks, pressure per note. */
+    /* Pads: channel 10, pressure; PAD BANK is both bank buttons together. */
     smk37_control_event(SMK37_PAD, 2, 80); expect(0x99, 38, 80);
     smk37_control_event(SMK37_PRESSURE, 2, 55); expect(0xa9, 38, 55);
     run(50);
     assert(leds[16]);
-    tap(SMK37_PAD_BANK); /* control page */
+    pad_bank(); /* control page */
+    assert(smk37_pad_transport() && !(smk37_button_leds() & 3));
     smk37_control_event(SMK37_PAD, 2, 0); expect(0x89, 38, 0);
     for (unsigned id = 0; id < SMK37_TRANSPORTS; ++id) {
+        if (id == SMK37_T_SPARE) continue;
         smk37_control_event(SMK37_PAD, id, 100); expect(0xbf, 40 + id, 127);
         smk37_control_event(SMK37_PRESSURE, id, 90); nothing();
         smk37_control_event(SMK37_PAD, id, 0); expect(0xbf, 40 + id, 0);
     }
-    smk37_control_event(SMK37_PAD, 9, 100); smk37_control_event(SMK37_PAD, 9, 0); nothing();
-    assert(smk37_pad_color(0, 0) == 0x103800 && smk37_pad_color(9, 0) == 0);
+    smk37_control_event(SMK37_PAD, SMK37_T_SPARE, 100); nothing();
+    smk37_control_event(SMK37_PAD, SMK37_T_SPARE, 0);
+    assert(smk37_pad_color(0, 0) == 0x103800 && smk37_pad_color(SMK37_T_FULL, 0) == 0x383838);
     run(50); frame(dir, "control");
-    smk37_control_event(SMK37_PAD, 1, 100); expect(0xbf, 41, 127);
-    tap(SMK37_PAD_BANK); /* bank B, with a control pad still held */
-    smk37_control_event(SMK37_PAD, 1, 0); expect(0xbf, 41, 0);
-    smk37_control_event(SMK37_PAD, 2, 70); expect(0x99, 54, 70);
-    smk37_control_event(SMK37_PAD, 2, 0); expect(0x89, 54, 0);
-    for (unsigned i = 0; i < 3; ++i) tap(SMK37_PAD_BANK);
+    pad_bank(); /* bank B, FULL LEVEL and 16 LEVELS still on from the loop above */
+    assert(smk37_pad_bank() == 1);
+    smk37_control_event(SMK37_PAD, 3, 40); expect(0x99, 38, 31); /* 16 levels of the last pad */
+    smk37_control_event(SMK37_PAD, 3, 0); expect(0x89, 38, 0);
+    for (unsigned i = 0; i < 4; ++i) pad_bank();
+    assert(smk37_pad_transport());
+    smk37_control_event(SMK37_PAD, SMK37_T_LEVELS, 1); smk37_control_event(SMK37_PAD, SMK37_T_LEVELS, 0);
+    pad_bank(); sent_count = 0;
+    smk37_control_event(SMK37_PAD, 0, 20); expect(0x99, 52, 127); /* full level */
+    smk37_control_event(SMK37_PAD, 0, 0); expect(0x89, 52, 0);
+    for (unsigned i = 0; i < 3; ++i) pad_bank();
     assert(smk37_pad_bank() == 0 && !smk37_pad_transport());
 
-    /* Encoders are relative; faders and wheels stay quiet at power on. */
+    /* Encoders: two banks by KNOB BANK; faders by FADER BANK. */
     smk37_control_event(SMK37_ENCODER, 0, 2); expect(0xb0, 70, 2);
-    smk37_control_event(SMK37_ENCODER, 7, -1); expect(0xb0, 77, 127);
+    tap(SMK37_KNOB_BANK);
+    smk37_control_event(SMK37_ENCODER, 7, -1); expect(0xb0, 85, 127);
+    tap(SMK37_KNOB_BANK);
     smk37_control_event(SMK37_FADER, 0, 50); nothing();
     smk37_control_event(SMK37_FADER, 0, 51); expect(0xb0, 20, 51);
     tap(SMK37_FADER_BANK);
@@ -138,8 +171,10 @@ int main(int argc, char **argv)
     smk37_control_event(SMK37_PEDAL, 0, 127); expect(0xb0, 64, 127);
     smk37_control_event(SMK37_PEDAL, 0, 100); nothing();
     smk37_control_event(SMK37_PEDAL, 0, 0); expect(0xb0, 64, 0);
-    smk37_control_event(SMK37_BUTTON, SMK37_PLAY, 1); expect(0xbf, 36, 127);
-    smk37_control_event(SMK37_BUTTON, SMK37_PLAY, 0); expect(0xbf, 36, 0);
+    smk37_control_event(SMK37_BUTTON, SMK37_PLAY, 1); expect(0xbf, 32, 127);
+    smk37_control_event(SMK37_BUTTON, SMK37_PLAY, 0); expect(0xbf, 32, 0);
+    tap(SMK37_BT); assert(bluetooth == 0 && !strcmp(status(), "BLUETOOTH OFF"));
+    tap(SMK37_BT); assert(bluetooth == 3);
 
     /* A busy port delays messages without losing or reordering them. */
     busy = 1;
@@ -148,46 +183,109 @@ int main(int argc, char **argv)
     busy = 0;
     run(20);
     expect(0x90, 60, 1); expect(0x80, 60, 0); nothing();
+
+    /* SCALE: keys snap to C major; a pad picks the scale, GLOBE the root. */
+    tap(SMK37_SCALE);
+    key(13, 60); expect(0x90, 60, 60); key(13, 0); expect(0x80, 60, 0); /* C# to C */
+    modified(SMK37_GLOBE, 26); /* root D */
+    key(12, 60); expect(0x90, 59, 60); key(12, 0); expect(0x80, 59, 0); /* C to B */
+    modified(SMK37_GLOBE, 24);
+    hold(SMK37_SCALE); smk37_control_event(SMK37_PAD, 1, 90); smk37_control_event(SMK37_PAD, 1, 0); let(SMK37_SCALE);
+    assert(!strcmp(status(), "SCALE MINOR"));
+
+    /* CHORD: triad of the scale, then a memorised shape. */
+    tap(SMK37_CHORD);
+    key(12, 70); expect(0x90, 60, 70); expect(0x90, 63, 70); expect(0x90, 67, 70);
+    run(100); frame(dir, "chord");
+    key(12, 0); expect(0x80, 60, 0); expect(0x80, 63, 0); expect(0x80, 67, 0);
+    tap(SMK37_SCALE);
+    hold(SMK37_CHORD);
+    key(12, 80); key(16, 80); key(19, 80); key(23, 80);
+    key(12, 0); key(16, 0); key(19, 0); key(23, 0);
+    let(SMK37_CHORD);
+    assert(!strcmp(status(), "CHORD SAVED"));
+    key(14, 70);
+    expect(0x90, 62, 70); expect(0x90, 66, 70); expect(0x90, 69, 70); expect(0x90, 73, 70);
+    /* Two chords sharing notes: the shared note ends with the last key. */
+    key(21, 70); sent_count = 0;
+    key(14, 0); expect(0x80, 62, 0); expect(0x80, 66, 0); nothing();
+    key(21, 0); sent_count = 0;
+    tap(SMK37_CHORD);
+    key(0, 1); expect(0x90, 48, 1); key(0, 0); expect(0x80, 48, 0); nothing();
+
+    /* ARP: up through two octaves at 120 BPM sixteenths (125 ms a step). */
+    tap(SMK37_ARP);
+    modified(SMK37_ARP, 7); /* two octaves */
+    assert(!strcmp(status(), "ARP OCTAVES 2"));
+    key(16, 90); key(12, 90);
+    unsigned count = play(990, notes);
+    assert(count == 8 && notes[0] == 60 && notes[1] == 64 && notes[2] == 72 && notes[3] == 76 && notes[4] == 60);
+    frame(dir, "arp");
+    key(16, 0); key(12, 0); sent_count = 0;
+    assert(play(500, notes) == 0);
+    modified(SMK37_ARP, 1);  /* down */
+    modified(SMK37_ARP, 8);  /* latch */
+    modified(SMK37_ARP, 26); /* 1/8 */
+    key(12, 90); key(16, 90); key(12, 0); key(16, 0);
+    count = play(990, notes);
+    assert(count == 4 && notes[0] == 76 && notes[1] == 72 && notes[2] == 64 && notes[3] == 60);
+    key(19, 90); key(19, 0); /* a new press replaces the latched notes */
+    count = play(500, notes);
+    assert(count == 2 && notes[0] == 79 && notes[1] == 67);
+    modified(SMK37_ARP, 8);
+    assert(play(500, notes) == 0);
+    /* SYNC follows incoming MIDI clock: 1/8 is 12 ticks. */
+    modified(SMK37_ARP, 16);
+    key(12, 90); sent_count = 0;
+    count = 0;
+    for (unsigned t = 0; t < 48; ++t) { arp_midi_clock(); count += play(20, notes); }
+    assert(count == 4);
+    key(12, 0); sent_count = 0;
+    tap(SMK37_ARP);
+    modified(SMK37_GLOBE, 36); /* reset */
+
+    /* NOTE REPEAT retriggers a held pad at the arp rate. */
+    tap(SMK37_NOTE_REPEAT);
+    smk37_control_event(SMK37_PAD, 0, 99); sent_count = 0;
+    count = play(990, notes);
+    assert(count == 8 && notes[0] == 36);
+    smk37_control_event(SMK37_PAD, 0, 0); expect(0x89, 36, 0);
+    assert(play(300, notes) == 0);
+    tap(SMK37_NOTE_REPEAT);
+
+    /* GLOBE + key sets the channel of the keys. */
+    modified(SMK37_GLOBE, 2);
+    key(0, 50); expect(0x92, 48, 50); key(0, 0); expect(0x82, 48, 0);
+    modified(SMK37_GLOBE, 0);
     key(1, 60);
     smk37_controls_panic();
     expect(0x90, 49, 60); expect(0x80, 49, 0); nothing();
+    run(2100);
     frame(dir, "idle");
 
-    /* Am7 held, then let go: the name survives the release, then clears. */
+    /* The MPC view; pad colours replace the bank colours. */
     key(9, 90); key(12, 90); key(16, 90); key(19, 90);
-    run(100);
-    frame(dir, "chord");
-    sent_count = 0;
-
-    /* The MPC view, with and without a chord. */
     sysex(1, "\x01\x00\x7f\x50\x10\x00" "Drum 001", 14);
     sysex(2, "\x00" "Cutoff" "\x00" "64 %", 12);
     sysex(3, "-6.0 dB\x00" "Classic 808 Kit", 23);
     sysex(4, "\x0b\x30\x09", 3);
-    /* Pad colours from the MPC replace the bank colours, in every bank. */
     assert(smk37_pad_color(0, 0) == 0x040804);
     char pads[50] = {127, MPC_MODE_CLIPS, 0x7f, 0x40, 0x02};
     sysex(5, pads, sizeof pads);
     run(100);
     assert(smk37_pad_color(0, 0) == 0x3f2001 && smk37_pad_color(1, 0) == 0);
     assert(smk37_pad_color(0, 1) == 0x303030 && mpc_state()->pad_mode == MPC_MODE_CLIPS);
-    /* SHIFT with OCT is left to the MPC (previous / next track). */
-    smk37_control_event(SMK37_BUTTON, SMK37_SHIFT, 1);
-    tap(SMK37_OCT_UP);
-    assert(smk37_octave() == 0);
-    smk37_control_event(SMK37_BUTTON, SMK37_SHIFT, 0);
-    sent_count = 0;
+    assert((lamps & (1U << SMK37_PLAY)) && (lamps & (1U << SMK37_REC)));
     frame(dir, "mpc-chord");
-    assert(leds[12] == 0 || leds[12] == 1);
-    key(9, 0); run(20); key(12, 0); run(20); key(16, 0); run(20); key(19, 0);
-    run(2000);
+    key(9, 0); key(12, 0); key(16, 0); key(19, 0);
+    run(2100);
     sysex(0, "", 0);
     run(100);
     frame(dir, "mpc");
     sysex(127, "", 0);
     run(100);
     assert(smk37_pad_color(0, 0) == 0x040804);
-    frame(dir, "after");
+    sent_count = 0;
     puts("controller: all checks passed");
     return 0;
 }

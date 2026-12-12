@@ -5,35 +5,37 @@
 
 enum { SMK37_BUTTON, SMK37_KEY, SMK37_PRESSURE, SMK37_PAD,
        SMK37_ENCODER, SMK37_COMBINATION, SMK37_PEDAL, SMK37_FADER };
-/* Physical button numbers reported by the scanner. */
-enum { SMK37_SHIFT = 0, SMK37_FADER_BANK = 1, SMK37_OCT_DOWN = 4, SMK37_OCT_UP = 5,
-       SMK37_PAD_BANK = 7, SMK37_PLAY = 16, SMK37_REC = 17, SMK37_BUTTONS = 18 };
-enum { SMK37_LAST_NONE, SMK37_LAST_KNOB, SMK37_LAST_FADER, SMK37_LAST_PAD,
-       SMK37_LAST_BUTTON, SMK37_LAST_WHEEL, SMK37_LAST_PEDAL, SMK37_LAST_TRANSPORT };
-/* Lower pad row, left to right, while the pads are on the transport page. */
+/* Button numbers from the scanner: the panel read left to right, block by
+ * block, with the names printed on the SMK-37 Pro. LED numbers are the same. */
+enum { SMK37_KNOB_BANK, SMK37_FADER_BANK, SMK37_PREV, SMK37_NEXT, SMK37_OCT_DOWN, SMK37_OCT_UP,
+       SMK37_ARP, SMK37_NOTE_REPEAT, SMK37_SCALE, SMK37_CHORD, SMK37_GLOBE, SMK37_BT,
+       SMK37_PLAY, SMK37_STOP, SMK37_REC, SMK37_SEQ, SMK37_SEQ_PLAY, SMK37_SEQ_REC, SMK37_BUTTONS };
+/* Lower pad row on the control page, as printed under it, then the upper row. */
 enum { SMK37_T_PLAY, SMK37_T_STOP, SMK37_T_REC, SMK37_T_BACK, SMK37_T_FORWARD,
-       SMK37_T_LEFT, SMK37_T_RIGHT, SMK37_T_UNDO, SMK37_TRANSPORTS };
+       SMK37_T_LEFT, SMK37_T_RIGHT, SMK37_T_UNDO,
+       SMK37_T_FULL, SMK37_T_LEVELS, SMK37_T_TAP, SMK37_T_METRONOME, SMK37_T_LOOP,
+       SMK37_T_STOP_CLIPS, SMK37_T_SPARE, SMK37_T_REDO, SMK37_TRANSPORTS };
 
 void smk37_controls_reset(void);
 void smk37_control_event(unsigned kind, unsigned id, int value);
 void smk37_controls_snapshot(struct fm1_controls *out);
 void smk37_controls_panic(void);
-/* Send queued MIDI; call from the control task. */
-void smk37_midi_flush(void);
+/* Run the arpeggiator and send queued MIDI; call from the control task. */
+void smk37_controls_run(uint32_t now);
 
 /* State shown on the screen and the LEDs. */
 unsigned smk37_held_notes(uint8_t notes[37]);
-unsigned smk37_note_presses(void);  /* grows on every key press */
+unsigned smk37_note_presses(void);   /* grows on every key press */
 int smk37_octave(void);
 unsigned smk37_pad_bank(void);
-unsigned smk37_pad_transport(void); /* 1: pads are transport buttons */
-unsigned smk37_pads_down(void);     /* bit per pad */
-unsigned smk37_last(unsigned *id, int *value, unsigned *revision);
+unsigned smk37_pad_transport(void);  /* 1: pads are control buttons */
+unsigned smk37_pads_down(void);      /* bit per pad */
+unsigned smk37_button_leds(void);    /* bit per button, the modes that are on */
+/* The control touched last, in words; revision grows with each change. */
+const char *smk37_status(unsigned *revision);
 
 /* Board LED interface. */
-unsigned smk37_fader_bank(void);
-unsigned smk37_pad_steps(void);
-unsigned smk37_pad_focus(void);
 unsigned smk37_screen_pad_key(unsigned pad);
 uint32_t smk37_pad_color(unsigned pad, unsigned lit);
+void smk37_led(unsigned id, unsigned state);
 #endif

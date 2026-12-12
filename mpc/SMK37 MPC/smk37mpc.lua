@@ -16,13 +16,13 @@ local PING, TRACK, PARAM, MIXER, TRANSPORT, PADS, BYE = 0, 1, 2, 3, 4, 5, 127;
 
 -- What the keyboard sends (channels counted from 0).
 local chKeys, chPads, chButtons = 0, 9, 15;
-local ccShift, ccOctDown, ccOctUp = 20, 24, 25;
-local ccLoop, ccEdit, ccQBank, ccPadMode, ccPlay, ccRec = 28, 33, 34, 35, 36, 37;
-local ccEncoder, ccFader = 70, 20;
--- Lower pad row on the keyboard's control page, left to right.
+-- Buttons: CC 20 + button number on channel 16.
+local ccPrev, ccNext, ccPlay, ccStop, ccRec = 22, 23, 32, 33, 34;
+local ccPadMode, ccPlayStart, ccOverdub = 35, 36, 37;
+-- Pads of the keyboard's control page: lower row, then upper row.
 local ctPlay, ctStop, ctRec, ctBack, ctForward, ctLeft, ctRight, ctUndo = 40, 41, 42, 43, 44, 45, 46, 47;
-local padNote, padCount = 36, 64;
-
+local ctTap, ctMetronome, ctLoop, ctStopClips, ctRedo = 50, 51, 52, 53, 55;
+local ccEncoder, encoders, ccFader = 70, 16, 20;
 local modePads, modeClips, modeMute, modeArm = 0, 1, 2, 3;
 local modeNames = { [0] = "MPC Pads", [1] = "Clips", [2] = "Track Mute", [3] = "Rec Arm" };
 local stateStopped = 2;          -- clipProperties State: below this the slot is empty
@@ -33,13 +33,12 @@ local qlinkSlot = nil;           -- Q-Link shown on the keyboard
 local qlinkSeen = {};            -- [index] = last "name \0 value"
 local settle = SETTLE_TICKS;
 local boundQLinks = {};
-local shiftHeld = false;
 local padMode = modePads;
-local qlinkBank = 0;             -- 0: Q-Links 1-8, 1: Q-Links 9-16
 local padBankNext = 0;           -- bank whose colours are read next
 local sentPads = {};             -- [bank] = last colour data
 local faderLast = {};            -- [track] = last position, for soft takeover
 local faderHeld = {};            -- [track] = true once the fader reached the volume
+local lastTap = nil;             -- time of the previous tap tempo hit
 
 local function log(message)
     print("[SMK37 MPC] " .. tostring(message));
@@ -302,13 +301,14 @@ end
 --------------------------------------- KNOBS AND FADERS --------------------------------------
 
 -- Same order as Akai's MPK: knobs 1-4 are Q-Links 5-8, knobs 5-8 are Q-Links 1-4.
+-- The keyboard's second knob bank sends the next eight numbers.
 local function qlinkForKnob(knob)
-    local row = knob // 4 + 2 * qlinkBank;
+    local row = knob // 4;
     return (row + 1 - (row % 2) * 2) * 4 + knob % 4;
 end
 
 local function mapKnobs(add)
-    for knob = 0, 7 do
+    for knob = 0, encoders - 1 do
         pcall(smk37mpc.mappings.controlSurface.qlinks.RemoveInfiniteCCToQLink, chKeys, ccEncoder + knob);
         if add then
             pcall(smk37mpc.mappings.controlSurface.qlinks.AddInfiniteCCToQLink,
@@ -342,57 +342,43 @@ local function selectTrack(forward)
     end);
 end
 
-local function pressButton(cc)
-    if cc == ccPlay then
-        if shiftHeld then mpc.sequencer.Stop(); else mpc.sequencer.TogglePlayStart(); end
-    elseif cc == ccRec then
-        if shiftHeld then mpc.sequencer.Overdub(); else mpc.sequencer.Record(); end
-    elseif cc == ccLoop then
-        mpc.sequencer.Loop.value = not mpc.sequencer.Loop.value;
-    elseif cc == ccEdit then
-        if shiftHeld then mpc.commandManager.Redo(); else mpc.commandManager.Undo(); end
-    elseif cc == ccQBank then
-        qlinkBank = 1 - qlinkBank;
-        mapKnobs(true);
-        pcall(function() mpc.ui.ShowTUIFeedback("SMK37 knobs: Q-Links " .. (qlinkBank == 0 and "1-8" or "9-16")); end);
-    elseif cc == ccPadMode then
-        cyclePadMode(shiftHeld and 3 or 1);
-    elseif shiftHeld and (cc == ccOctDown or cc == ccOctUp) then
-        selectTrack(cc == ccOctUp);
+local function tapTempo()
+    local now = smk37mpc.timer.Now();
+    local gap = lastTap and now - lastTap;
+    lastTap = now;
+    if gap and gap >= 250 and gap <= 2000 then
+        mpc.project.BPM.value = 60000 / gap;
     end
 end
 
-local function pressControl(cc)
-    if cc == ctPlay then
-        mpc.sequencer.Play();
-    elseif cc == ctStop then
-        mpc.sequencer.Stop();
-    elseif cc == ctRec then
-        pressButton(ccRec);
-    elseif cc == ctBack then
-        mpc.sequencer.BarBack();
-    elseif cc == ctForward then
-        mpc.sequencer.BarForward();
-    elseif cc == ctLeft or cc == ctRight then
-        -- The fine step of the locate window (by the TC value); with SHIFT, tracks.
-        if shiftHeld then
-            selectTrack(cc == ctRight);
-        elseif cc == ctLeft then
-            mpc.sequencer.StepBack();
-        else
-            mpc.sequencer.StepForward();
-        end
-    elseif cc == ctUndo then
-        pressButton(ccEdit);
-    end
-end
-
-local buttons = { ccShift, ccOctDown, ccOctUp, ccLoop, ccEdit, ccQBank, ccPadMode, ccPlay, ccRec,
-                  ctPlay, ctStop, ctRec, ctBack, ctForward, ctLeft, ctRight, ctUndo };
+local actions = {
+    [ccPrev] = function() selectTrack(false); end,
+    [ccNext] = function() selectTrack(true); end,
+    [ccPlay] = function() mpc.sequencer.Play(); end,
+    [ccStop] = function() mpc.sequencer.Stop(); end,
+    [ccRec] = function() mpc.sequencer.Record(); end,
+    [ccPadMode] = function() cyclePadMode(1); end,
+    [ccPlayStart] = function() mpc.sequencer.PlayStart(); end,
+    [ccOverdub] = function() mpc.sequencer.Overdub(); end,
+    [ctPlay] = function() mpc.sequencer.Play(); end,
+    [ctStop] = function() mpc.sequencer.Stop(); end,
+    [ctRec] = function() mpc.sequencer.Record(); end,
+    [ctBack] = function() mpc.sequencer.BarBack(); end,
+    [ctForward] = function() mpc.sequencer.BarForward(); end,
+    -- The fine step of the locate window (by the TC value).
+    [ctLeft] = function() mpc.sequencer.StepBack(); end,
+    [ctRight] = function() mpc.sequencer.StepForward(); end,
+    [ctUndo] = function() mpc.commandManager.Undo(); end,
+    [ctTap] = tapTempo,
+    [ctMetronome] = function() mpc.sequencer.MetronomeEnabled.value = not mpc.sequencer.MetronomeEnabled.value; end,
+    [ctLoop] = function() mpc.sequencer.Loop.value = not mpc.sequencer.Loop.value; end,
+    [ctStopClips] = function() mpc.clipMatrix.StopAllClips(); end,
+    [ctRedo] = function() mpc.commandManager.Redo(); end,
+};
 
 local function mapButtons(add)
     local script = smk37mpc.mappings.script;
-    for _, cc in ipairs(buttons) do
+    for cc in pairs(actions) do
         if add then
             pcall(script.AddCCToScript, chButtons, cc);
         else
@@ -414,13 +400,8 @@ end
 function smk37mpc.HandleMIDICC(channel, cc, value)
     if channel == chKeys and cc >= ccFader and cc < ccFader + 8 then
         moveFader(cc - ccFader, value);
-    elseif channel ~= chButtons then
-        return;
-    elseif cc == ccShift then
-        shiftHeld = value > 0;
-        pcall(smk37mpc.mappings.controlSurface.qlinks.SetQLinkFineAdjust, shiftHeld);
-    elseif value > 0 then
-        if cc >= ctPlay and cc <= ctUndo then pressControl(cc); else pressButton(cc); end
+    elseif channel == chButtons and value > 0 and actions[cc] then
+        actions[cc]();
     end
 end
 
@@ -449,7 +430,7 @@ end
 function smk37mpc.OnLoad()
     ticks, sent, qlinkSlot, qlinkSeen, boundQLinks = 0, {}, nil, {}, {};
     settle = SETTLE_TICKS;
-    shiftHeld, padMode, qlinkBank, padBankNext = false, modePads, 0, 0;
+    padMode, padBankNext, lastTap = modePads, 0, nil;
     sentPads, faderLast, faderHeld = {}, {}, {};
     mapButtons(true);
     mapKnobs(true);
@@ -462,7 +443,6 @@ end
 function smk37mpc.OnUnload()
     smk37mpc.timer.Stop();
     pcall(function() mpc.tracks.currentTrack.Index:stopListening(deviceName); end);
-    pcall(smk37mpc.mappings.controlSurface.qlinks.SetQLinkFineAdjust, false);
     mapButtons(false);
     mapKnobs(false);
     if padMode == modePads then mapMpcPads(false); else mapScriptPads(false); end

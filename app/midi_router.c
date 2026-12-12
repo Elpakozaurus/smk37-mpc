@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-only WITH GPL-3.0-linking-exception */
+#include "arp.h"
 #include "instrument.h"
 #include "fm1_engine_control.h"
 #include <string.h>
@@ -371,6 +372,7 @@ int groove_midi_clock_accept(unsigned source, uint8_t status)
  * The MPC talks to the screen with SysEx (app/mpc.c). */
 void fm1_app_midi_received(unsigned source, const uint8_t *m, size_t n)
 {
-    (void)source; (void)m; (void)n;
+    (void)source;
+    if (n && m[0] == 0xf8) arp_midi_clock();
 }
 uint32_t groove_midi_dropped(void) { return dropped; }

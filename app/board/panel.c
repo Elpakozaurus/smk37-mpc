@@ -10,20 +10,14 @@ static uint16_t button_leds;
 static uint8_t rgb_buffer[420] __attribute__((aligned(4)));
 static uint32_t rgb_colors[16];
 static unsigned rgb_dirty=0xffff;
-static unsigned led_modes=~0U;
 static const uint8_t rgb_map[16]={0,15,14,13,12,11,10,9,1,2,3,4,5,6,7,8};
 /* PH8 is an encoder input on both boards, with no fitted TRS MIDI RX. */
 uint8_t fm1_io_trs_midi_enabled(void) {return 0;}
-void fm1_controls_init(void) {smk37_scan_init();led_modes=~0U;}
+void fm1_controls_init(void) {smk37_scan_init();}
 void fm1_controls_read(struct fm1_controls *state)
 {
     smk37_scan_read();smk37_controls_snapshot(state);
     state->battery=smk37_battery_adc();
-    unsigned bank=smk37_fader_bank(),pad=smk37_pad_steps()||smk37_pad_focus();
-    unsigned modes=bank|(pad<<1),changed=led_modes==~0U?3:modes^led_modes;
-    if(changed&1)smk37_led(1,bank);
-    if(changed&2)smk37_led(7,pad);
-    led_modes=modes;
     for(unsigned i=0;i<16;++i) {
         unsigned key=smk37_screen_pad_key(i);
         unsigned on=key<27 && (virtual_leds&(1U<<key));
