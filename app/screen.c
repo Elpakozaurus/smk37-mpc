@@ -2,6 +2,7 @@
 #include "instrument.h"
 #include "fm_patch.h"
 #include "version.h"
+#include "mpc.h"
 #include "fm1_engine_control.h"
 #include "smk37_controls.h"
 #include <string.h>
@@ -1638,8 +1639,67 @@ static __attribute__((noinline, cold, minsize)) void draw_page_body(const struct
                            : "SELECT PAGE  HOME TRACKS";
     hint_draw(hint);
 }
+/* Full-screen view of the connected MPC. Regions repaint only when their data
+ * changes; the LCD band pass repaints everything that falls inside its band. */
+static unsigned mpc_shown;
+static uint16_t mpc_drawn[MPC_AREAS];
+static __attribute__((noinline, cold, minsize)) void mpc_draw(void)
+{
+    const struct mpc_view *m = mpc_state();
+    unsigned full = !paint_rendering && saved_cache.shown_page == ~0U, dirty[MPC_AREAS];
+    for (unsigned a = 0; a < MPC_AREAS; ++a) {
+        dirty[a] = paint_rendering || full || mpc_drawn[a] != m->revision[a];
+        if (!paint_rendering) mpc_drawn[a] = m->revision[a];
+    }
+    if (paint_rendering || full) paint_fill(0, 0, 240, 240, BACK);
+    if (!paint_rendering) saved_cache.shown_page = 0;
+    char digits[12];
+    if (dirty[MPC_AREA_TRACK]) {
+        paint_fill(0, 0, 240, 62, BACK);
+        paint_fill(0, 0, 240, 6, m->track[0] ? m->color : DIM);
+        text(8, 14, "MPC  TRACK", 1, DIM, BACK);
+        if (m->track[0]) {
+            decimal(digits, m->number, 1);
+            text(74, 14, digits, 1, DIM, BACK);
+        }
+        text(8, 32, m->track[0] ? m->track : "CONNECTED", 2, TEXT, BACK);
+    }
+    if (dirty[MPC_AREA_PARAM]) {
+        paint_fill(0, 62, 240, 90, PANEL);
+        text(8, 72, m->param, 2, ACCENT, PANEL);
+        text(8, 104, m->value, strlen(m->value) > 9 ? 3 : 4, TEXT, PANEL);
+    }
+    if (dirty[MPC_AREA_MIXER]) {
+        paint_fill(0, 152, 240, 50, BACK);
+        text(8, 160, "VOL", 1, DIM, BACK);
+        text(38, 158, m->volume, 2, TEXT, BACK);
+        text(8, 184, m->preset, 1, DIM, BACK);
+    }
+    if (dirty[MPC_AREA_TRANSPORT]) {
+        paint_fill(0, 202, 240, 38, PANEL);
+        unsigned recording = m->flags & (MPC_RECORDING | MPC_OVERDUB);
+        text(8, 214, m->flags & MPC_PLAYING ? "PLAY" : "STOP", 2,
+             m->flags & MPC_PLAYING ? GREEN : DIM, PANEL);
+        if (recording)
+            text(70, 214, m->flags & MPC_RECORDING ? "REC" : "OVR", 2, AMBER, PANEL);
+        if (m->flags & MPC_LOOP) text(114, 218, "LOOP", 1, DIM, PANEL);
+        if (m->bpm10) {
+            decimal(digits, m->bpm10 / 10, 1);
+            unsigned end = (unsigned)strlen(digits);
+            digits[end] = '.';
+            digits[end + 1] = (char)('0' + m->bpm10 % 10);
+            digits[end + 2] = 0;
+            text(168, 214, digits, 2, TEXT, PANEL);
+        }
+    }
+}
 static void draw_page(const struct fm1_ble_status *ble)
 {
+    if (mpc_shown && !boot_active) {
+        if (!paint_rendering) leds(&frame_views[track], page);
+        mpc_draw();
+        return;
+    }
     draw_page_body(ble);
     if (shift_visible && !boot_active && (paint_rendering || cache->shortcut_cache != track)) {
         cache->shortcut_cache = track;
@@ -1830,6 +1890,8 @@ static void toggle_step(unsigned step)
 void groove_screen_init(void)
 {
     smk37_controls_reset();
+    mpc_reset();
+    mpc_shown = 0;
     track = cursor = drum = writing = page = fm_group = op = 0;
     music_page = subpage_return = project_return = rec_before_press = OVERVIEW;
     rec_down = rec_used = 0;
@@ -2673,6 +2735,11 @@ void groove_screen_control(void)
         saved_cache.shown_page = ~0U;
     }
     uint32_t now = fm1_millis(), key_down = controls.keys & ~previous_keys;
+    unsigned mpc = (unsigned)mpc_poll(now);
+    if (mpc != mpc_shown) {
+        mpc_shown = mpc;
+        saved_cache.shown_page = ~0U;
+    }
     if (notice && (int32_t)(now - notice_until) >= 0) notice = NULL;
     unsigned modes = smk37_fader_bank() | (smk37_pad_steps() << 1);
     if (modes != panel_modes_seen) {

@@ -1,0 +1,29 @@
+# MPC screen protocol, version 1
+
+Messages from the MPC controller script to the SMK-37, sent over any MIDI input
+the firmware accepts SysEx on.
+
+    F0 7D 4D 50 01 <type> <data...> F7
+
+- `7D` is the MIDI non-commercial ID, `4D 50` spells "MP", `01` is the version.
+- Every data byte is 7-bit. Text is ASCII; the sender replaces other
+  characters with `?`. Strings are separated by one `00` byte.
+- `<type>` plus data is at most 47 bytes. Longer frames are ignored.
+
+| Type | Name | Data | Shown |
+| --- | --- | --- | --- |
+| `00` | ping | none | nothing; keeps the MPC screen on |
+| `01` | track | number lo, number hi, red, green, blue (0-127), track type, name (20) | colour bar, number, name |
+| `02` | parameter | Q-Link slot, name (20), `00`, value (12) | large name and value |
+| `03` | mixer | volume (8), `00`, preset name (20) | volume and preset |
+| `04` | transport | flags, BPM x10 lo, BPM x10 hi | play/stop, rec, loop, tempo |
+| `7F` | bye | none | returns to the normal screen |
+
+Numbers in brackets are the longest text kept. Transport flags: 1 playing,
+2 recording, 4 overdub, 8 loop. "lo, hi" is 7 bits each, low part first.
+
+The first message switches the keyboard to the MPC screen. It returns to the
+normal screen on `bye`, or after 5 seconds without any message, so the script
+must send `ping` about once a second when nothing changes. The keyboard can
+queue 7 frames; the script should not send longer bursts, and should repeat its
+whole state every few seconds in case one was lost.

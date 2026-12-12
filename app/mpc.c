@@ -1,0 +1,108 @@
+/* SPDX-License-Identifier: GPL-3.0-only WITH GPL-3.0-linking-exception */
+#include "mpc.h"
+#include <string.h>
+
+/* One producer (MIDI routing task), one consumer (control task). A full queue
+ * drops the newest frame; the MPC script repeats its state periodically. */
+enum { QUEUE = 8 };
+static struct { uint8_t length, bytes[MPC_MESSAGE_MAX]; } queue[QUEUE];
+static volatile unsigned head, tail;
+static struct mpc_view view;
+static unsigned active;
+static uint32_t last_seen;
+
+static void barrier(void)
+{
+#ifndef FM1_HOST_TEST
+    __asm__ volatile("csync" ::: "memory");
+#endif
+}
+
+int mpc_receive(const uint8_t *m, size_t n)
+{
+    if (!m || n < 7 || m[0] != 0xf0 || m[1] != 0x7d || m[2] != 'M' || m[3] != 'P' || m[n - 1] != 0xf7)
+        return 0;
+    /* version, type, data */
+    size_t length = n - 5;
+    if (m[4] != 1 || length > MPC_MESSAGE_MAX) return 1;
+    for (size_t i = 5; i < n - 1; ++i)
+        if (m[i] & 0x80) return 1;
+    unsigned at = head, next = (at + 1U) % QUEUE;
+    if (next == tail) return 1;
+    queue[at].length = (uint8_t)length;
+    memcpy(queue[at].bytes, m + 4, length);
+    barrier();
+    head = next;
+    return 1;
+}
+
+/* Copy text up to NUL or the end of the frame; returns bytes consumed. */
+static unsigned take(char *out, unsigned size, const uint8_t *data, unsigned n)
+{
+    unsigned used = 0, at = 0;
+    while (used < n && data[used]) {
+        if (at + 1U < size) out[at++] = data[used] >= 32 && data[used] < 127 ? (char)data[used] : '?';
+        ++used;
+    }
+    memset(out + at, 0, size - at);
+    return used < n ? used + 1U : used;
+}
+
+static void changed(unsigned area) { ++view.revision[area]; }
+
+static void apply(unsigned type, const uint8_t *d, unsigned n)
+{
+    if (type == MPC_TRACK && n >= 6) {
+        /* number lo/hi, red, green, blue, track type, name */
+        view.number = (uint16_t)(d[0] | (d[1] << 7));
+        view.color = (uint16_t)(((d[2] >> 2) << 11) | ((d[3] >> 1) << 5) | (d[4] >> 2));
+        view.type = d[5];
+        take(view.track, sizeof view.track, d + 6, n - 6);
+        changed(MPC_AREA_TRACK);
+    } else if (type == MPC_PARAM && n >= 1) {
+        /* Q-Link slot, name NUL value */
+        view.slot = d[0];
+        unsigned used = take(view.param, sizeof view.param, d + 1, n - 1);
+        take(view.value, sizeof view.value, d + 1 + used, n - 1 - used);
+        changed(MPC_AREA_PARAM);
+    } else if (type == MPC_MIXER) {
+        /* volume NUL preset */
+        unsigned used = take(view.volume, sizeof view.volume, d, n);
+        take(view.preset, sizeof view.preset, d + used, n - used);
+        changed(MPC_AREA_MIXER);
+    } else if (type == MPC_TRANSPORT && n >= 3) {
+        /* flags, BPM x10 lo/hi */
+        view.flags = d[0];
+        view.bpm10 = (uint16_t)(d[1] | (d[2] << 7));
+        changed(MPC_AREA_TRANSPORT);
+    }
+}
+
+int mpc_poll(uint32_t now)
+{
+    while (tail != head) {
+        unsigned at = tail;
+        barrier();
+        unsigned type = queue[at].bytes[1], n = queue[at].length - 2U;
+        if (type == MPC_BYE) {
+            active = 0;
+        } else {
+            if (!active) memset(&view, 0, sizeof view);
+            active = 1;
+            last_seen = now;
+            apply(type, queue[at].bytes + 2, n);
+        }
+        barrier();
+        tail = (at + 1U) % QUEUE;
+    }
+    if (active && now - last_seen >= MPC_TIMEOUT_MS) active = 0;
+    return (int)active;
+}
+
+const struct mpc_view *mpc_state(void) { return &view; }
+
+void mpc_reset(void)
+{
+    head = tail = active = 0;
+    memset(&view, 0, sizeof view);
+}

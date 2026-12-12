@@ -2,6 +2,7 @@
 #include "instrument.h"
 #include "tuning_hook.h"
 #include "fm_patch.h"
+#include "mpc.h"
 #include "fm1_engine_control.h"
 #include <stdlib.h>
 #include <string.h>
@@ -37,6 +38,10 @@ static void barrier(void)
 }
 void fm1_app_sysex(const uint8_t *m, size_t n)
 {
+    if (mpc_receive(m, n)) {
+        fm1_control_request();
+        return;
+    }
     if (!m || n < 6 || n > sizeof incoming.bytes || m[0] != 0xf0 || m[n - 1] != 0xf7 ||
         incoming.length)
         return;
