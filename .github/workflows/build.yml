@@ -62,4 +62,5 @@ jobs:
           path: |
             build/pro/generated/*.fwsc
             build/pro/*-report.json
+            build/pro/build-identity.json
           if-no-files-found: error
