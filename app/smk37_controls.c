@@ -312,8 +312,10 @@ static void control_pad(unsigned at, int down)
     }
 }
 
-/* The pad id is also the control number: ids 0-7 are taken to be the row with
- * the printed symbols. */
+/* The scanner counts the upper row first. Everything here counts pads as the
+ * MPC does, from the lower row with the printed symbols; the pad id is also the
+ * control number. */
+static unsigned from_scan(unsigned pad) { return pad ^ (PADS / 2U); }
 static void pad_event(unsigned id, int velocity)
 {
     unsigned bit = 1U << id;
@@ -473,8 +475,9 @@ void smk37_control_event(unsigned kind, unsigned id, int value)
     if (kind == SMK37_KEY && id < KEYS) {
         key_event(id, value);
     } else if (kind == SMK37_PAD && id < PADS) {
-        pad_event(id, value);
+        pad_event(from_scan(id), value);
     } else if (kind == SMK37_PRESSURE && id < PADS) {
+        id = from_scan(id);
         if (pad_note[id] < 128)
             send(0xa0U | CH_PADS, pad_note[id], value < 0 ? 0U : value > 127 ? 127U : (unsigned)value);
     } else if (kind == SMK37_ENCODER && id < 8 && value) {
@@ -572,7 +575,8 @@ unsigned smk37_pads_down(void)
     unsigned bits = control_down;
     for (unsigned i = 0; i < PADS; ++i)
         if (pad_note[i] < 128) bits |= 1U << i;
-    return bits;
+    /* The caller drives the lights, numbered like the scanner. */
+    return (bits >> 8 | bits << 8) & 0xffffU;
 }
 unsigned smk37_button_leds(void)
 {
@@ -592,6 +596,7 @@ uint32_t smk37_pad_color(unsigned pad, unsigned lit)
     static const uint32_t idle[BANKS] = {0x040804, 0x040410, 0x100804, 0x100410};
     static const uint32_t hit[BANKS] = {0x183010, 0x101838, 0x382008, 0x381038};
     unsigned bank = smk37_pad_bank();
+    if (pad < PADS) pad = from_scan(pad);
     if (page == CONTROL_PAGE) {
         static const uint32_t colors[SMK37_TRANSPORTS] = {
             0x103800, 0x301800, 0x380000, 0x101018, 0x101018, 0x302800, 0x302800, 0x002830,

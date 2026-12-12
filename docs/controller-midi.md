@@ -42,8 +42,8 @@ scale's triad while SCALE is on.
 | Lower row, as printed | play, stop (the pause symbol), record, one bar back, one bar forward, fine step back, fine step forward, undo |
 | Upper row | full level, 16 levels, tap tempo, metronome, loop, stop all clips, unused, redo |
 
-Full level and 16 levels act on the keyboard itself. Which pad row the scanner
-numbers first is not yet checked on a keyboard.
+Full level and 16 levels act on the keyboard itself. Pads are numbered from the
+lower left, as on the MPC.
 
 ## Messages
 

@@ -61,6 +61,8 @@ static void key(unsigned id, int velocity) { smk37_control_event(SMK37_KEY, id, 
 static void hold(unsigned button) { smk37_control_event(SMK37_BUTTON, button, 1); sent_count = 0; }
 static void let(unsigned button) { smk37_control_event(SMK37_BUTTON, button, 0); sent_count = 0; }
 static void tap(unsigned button) { hold(button); let(button); }
+/* The scan id of the pad in MPC order. */
+#define PAD(n) ((unsigned)(n) ^ 8U)
 static void pad_bank(void)
 {
     hold(SMK37_KNOB_BANK); hold(SMK37_FADER_BANK);
@@ -124,33 +126,33 @@ int main(int argc, char **argv)
     let(SMK37_OCT_DOWN); let(SMK37_OCT_UP);
 
     /* Pads: channel 10, pressure; PAD BANK is both bank buttons together. */
-    smk37_control_event(SMK37_PAD, 2, 80); expect(0x99, 38, 80);
-    smk37_control_event(SMK37_PRESSURE, 2, 55); expect(0xa9, 38, 55);
+    smk37_control_event(SMK37_PAD, PAD(2), 80); expect(0x99, 38, 80);
+    smk37_control_event(SMK37_PRESSURE, PAD(2), 55); expect(0xa9, 38, 55);
     run(50);
-    assert(leds[16]);
+    assert(leds[14 + PAD(2)]); /* lit by scan id */
     pad_bank(); /* control page */
     assert(smk37_pad_transport() && !(smk37_button_leds() & 3));
-    smk37_control_event(SMK37_PAD, 2, 0); expect(0x89, 38, 0);
+    smk37_control_event(SMK37_PAD, PAD(2), 0); expect(0x89, 38, 0);
     for (unsigned id = 0; id < SMK37_TRANSPORTS; ++id) {
         if (id == SMK37_T_SPARE) continue;
-        smk37_control_event(SMK37_PAD, id, 100); expect(0xbf, 40 + id, 127);
-        smk37_control_event(SMK37_PRESSURE, id, 90); nothing();
-        smk37_control_event(SMK37_PAD, id, 0); expect(0xbf, 40 + id, 0);
+        smk37_control_event(SMK37_PAD, PAD(id), 100); expect(0xbf, 40 + id, 127);
+        smk37_control_event(SMK37_PRESSURE, PAD(id), 90); nothing();
+        smk37_control_event(SMK37_PAD, PAD(id), 0); expect(0xbf, 40 + id, 0);
     }
-    smk37_control_event(SMK37_PAD, SMK37_T_SPARE, 100); nothing();
-    smk37_control_event(SMK37_PAD, SMK37_T_SPARE, 0);
-    assert(smk37_pad_color(0, 0) == 0x103800 && smk37_pad_color(SMK37_T_FULL, 0) == 0x383838);
+    smk37_control_event(SMK37_PAD, PAD(SMK37_T_SPARE), 100); nothing();
+    smk37_control_event(SMK37_PAD, PAD(SMK37_T_SPARE), 0);
+    assert(smk37_pad_color(PAD(0), 0) == 0x103800 && smk37_pad_color(PAD(SMK37_T_FULL), 0) == 0x383838);
     run(50); frame(dir, "control");
     pad_bank(); /* bank B, FULL LEVEL and 16 LEVELS still on from the loop above */
     assert(smk37_pad_bank() == 1);
-    smk37_control_event(SMK37_PAD, 3, 40); expect(0x99, 38, 31); /* 16 levels of the last pad */
-    smk37_control_event(SMK37_PAD, 3, 0); expect(0x89, 38, 0);
+    smk37_control_event(SMK37_PAD, PAD(3), 40); expect(0x99, 38, 31); /* 16 levels of the last pad */
+    smk37_control_event(SMK37_PAD, PAD(3), 0); expect(0x89, 38, 0);
     for (unsigned i = 0; i < 4; ++i) pad_bank();
     assert(smk37_pad_transport());
-    smk37_control_event(SMK37_PAD, SMK37_T_LEVELS, 1); smk37_control_event(SMK37_PAD, SMK37_T_LEVELS, 0);
+    smk37_control_event(SMK37_PAD, PAD(SMK37_T_LEVELS), 1); smk37_control_event(SMK37_PAD, PAD(SMK37_T_LEVELS), 0);
     pad_bank(); sent_count = 0;
-    smk37_control_event(SMK37_PAD, 0, 20); expect(0x99, 52, 127); /* full level */
-    smk37_control_event(SMK37_PAD, 0, 0); expect(0x89, 52, 0);
+    smk37_control_event(SMK37_PAD, PAD(0), 20); expect(0x99, 52, 127); /* full level */
+    smk37_control_event(SMK37_PAD, PAD(0), 0); expect(0x89, 52, 0);
     for (unsigned i = 0; i < 3; ++i) pad_bank();
     assert(smk37_pad_bank() == 0 && !smk37_pad_transport());
 
@@ -190,7 +192,7 @@ int main(int argc, char **argv)
     modified(SMK37_GLOBE, 26); /* root D */
     key(12, 60); expect(0x90, 59, 60); key(12, 0); expect(0x80, 59, 0); /* C to B */
     modified(SMK37_GLOBE, 24);
-    hold(SMK37_SCALE); smk37_control_event(SMK37_PAD, 1, 90); smk37_control_event(SMK37_PAD, 1, 0); let(SMK37_SCALE);
+    hold(SMK37_SCALE); smk37_control_event(SMK37_PAD, PAD(1), 90); smk37_control_event(SMK37_PAD, PAD(1), 0); let(SMK37_SCALE);
     assert(!strcmp(status(), "SCALE MINOR"));
 
     /* CHORD: triad of the scale, then a memorised shape. */
@@ -246,10 +248,10 @@ int main(int argc, char **argv)
 
     /* NOTE REPEAT retriggers a held pad at the arp rate. */
     tap(SMK37_NOTE_REPEAT);
-    smk37_control_event(SMK37_PAD, 0, 99); sent_count = 0;
+    smk37_control_event(SMK37_PAD, PAD(0), 99); sent_count = 0;
     count = play(990, notes);
     assert(count == 8 && notes[0] == 36);
-    smk37_control_event(SMK37_PAD, 0, 0); expect(0x89, 36, 0);
+    smk37_control_event(SMK37_PAD, PAD(0), 0); expect(0x89, 36, 0);
     assert(play(300, notes) == 0);
     tap(SMK37_NOTE_REPEAT);
 
@@ -269,12 +271,12 @@ int main(int argc, char **argv)
     sysex(2, "\x00" "Cutoff" "\x00" "64 %", 12);
     sysex(3, "-6.0 dB\x00" "Classic 808 Kit", 23);
     sysex(4, "\x0b\x30\x09", 3);
-    assert(smk37_pad_color(0, 0) == 0x040804);
+    assert(smk37_pad_color(PAD(0), 0) == 0x040804);
     char pads[50] = {127, MPC_MODE_CLIPS, 0x7f, 0x40, 0x02};
     sysex(5, pads, sizeof pads);
     run(100);
-    assert(smk37_pad_color(0, 0) == 0x3f2001 && smk37_pad_color(1, 0) == 0);
-    assert(smk37_pad_color(0, 1) == 0x303030 && mpc_state()->pad_mode == MPC_MODE_CLIPS);
+    assert(smk37_pad_color(PAD(0), 0) == 0x3f2001 && smk37_pad_color(PAD(1), 0) == 0);
+    assert(smk37_pad_color(PAD(0), 1) == 0x303030 && mpc_state()->pad_mode == MPC_MODE_CLIPS);
     assert((lamps & (1U << SMK37_PLAY)) && (lamps & (1U << SMK37_REC)));
     frame(dir, "mpc-chord");
     key(9, 0); key(12, 0); key(16, 0); key(19, 0);
@@ -284,7 +286,7 @@ int main(int argc, char **argv)
     frame(dir, "mpc");
     sysex(127, "", 0);
     run(100);
-    assert(smk37_pad_color(0, 0) == 0x040804);
+    assert(smk37_pad_color(PAD(0), 0) == 0x040804);
     sent_count = 0;
     puts("controller: all checks passed");
     return 0;
