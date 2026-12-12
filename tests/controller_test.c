@@ -153,7 +153,19 @@ int main(int argc, char **argv)
     sysex(2, "\x00" "Cutoff" "\x00" "64 %", 12);
     sysex(3, "-6.0 dB\x00" "Classic 808 Kit", 23);
     sysex(4, "\x0b\x30\x09", 3);
+    /* Pad colours from the MPC replace the bank colours, in every bank. */
+    assert(smk37_pad_color(0, 0) == 0x040804);
+    char pads[50] = {127, MPC_MODE_CLIPS, 0x7f, 0x40, 0x02};
+    sysex(5, pads, sizeof pads);
     run(100);
+    assert(smk37_pad_color(0, 0) == 0x3f2001 && smk37_pad_color(1, 0) == 0);
+    assert(smk37_pad_color(0, 1) == 0x303030 && mpc_state()->pad_mode == MPC_MODE_CLIPS);
+    /* SHIFT with OCT is left to the MPC (previous / next track). */
+    smk37_control_event(SMK37_BUTTON, SMK37_SHIFT, 1);
+    tap(SMK37_OCT_UP);
+    assert(smk37_octave() == 0);
+    smk37_control_event(SMK37_BUTTON, SMK37_SHIFT, 0);
+    sent_count = 0;
     frame(dir, "mpc-chord");
     assert(leds[12] == 0 || leds[12] == 1);
     key(9, 0); run(20); key(12, 0); run(20); key(16, 0); run(20); key(19, 0);
@@ -163,6 +175,7 @@ int main(int argc, char **argv)
     frame(dir, "mpc");
     sysex(127, "", 0);
     run(100);
+    assert(smk37_pad_color(0, 0) == 0x040804);
     frame(dir, "after");
     puts("controller: all checks passed");
     return 0;

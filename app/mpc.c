@@ -75,6 +75,12 @@ static void apply(unsigned type, const uint8_t *d, unsigned n)
         view.flags = d[0];
         view.bpm10 = (uint16_t)(d[1] | (d[2] << 7));
         changed(MPC_AREA_TRANSPORT);
+    } else if (type == MPC_PADS && n >= 50 && d[1] < MPC_MODES && (d[0] < 4 || d[0] == 127)) {
+        /* bank (127: all four), pad mode, 16 x red green blue */
+        view.pad_mode = d[1];
+        for (unsigned bank = 0; bank < 4; ++bank)
+            if (d[0] == 127 || d[0] == bank) memcpy(view.pad_rgb[bank], d + 2, sizeof view.pad_rgb[bank]);
+        changed(MPC_AREA_PADS);
     }
 }
 
@@ -100,6 +106,7 @@ int mpc_poll(uint32_t now)
 }
 
 const struct mpc_view *mpc_state(void) { return &view; }
+int mpc_active(void) { return (int)active; }
 
 void mpc_reset(void)
 {

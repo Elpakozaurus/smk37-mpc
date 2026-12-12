@@ -229,8 +229,10 @@ static void describe_header(struct model *m)
         append(m->header, sizeof m->header, "OCT ");
         if (octave > 0) append(m->header, sizeof m->header, "+");
         append_number(m->header, sizeof m->header, octave);
-        append(m->header, sizeof m->header, " PADS ");
-        append(m->header, sizeof m->header, bank);
+        static const char *const modes[MPC_MODES] = {" PADS ", " CLIPS", " MUTE", " ARM"};
+        unsigned mode = mpc_state()->pad_mode;
+        append(m->header, sizeof m->header, modes[mode]);
+        if (mode == MPC_MODE_PADS) append(m->header, sizeof m->header, bank);
     }
 }
 

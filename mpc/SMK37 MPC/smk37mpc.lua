@@ -1,7 +1,7 @@
 -----------------------------------------------------------------------------------------------
 -- smk37mpc.lua
--- Sends the current track, Q-Link, mixer and transport state to the SMK-37 screen.
--- Protocol: docs/mpc-protocol.md. Controls are not mapped here.
+-- Controls the MPC from the SMK-37 and sends state back to its screen and pads.
+-- What the keyboard sends: docs/controller-midi.md. Replies: docs/mpc-protocol.md.
 -----------------------------------------------------------------------------------------------
 
 local deviceName = "smk37mpc";   -- Must match the file name; also the listener id.
@@ -12,7 +12,18 @@ local PING_TICKS = 20;           -- 1 s; the keyboard leaves the MPC screen afte
 local REFRESH_TICKS = 60;        -- repeat everything every 3 s in case a frame was lost
 local SETTLE_TICKS = 6;          -- ignore Q-Link changes caused by switching tracks
 
-local PING, TRACK, PARAM, MIXER, TRANSPORT, BYE = 0, 1, 2, 3, 4, 127;
+local PING, TRACK, PARAM, MIXER, TRANSPORT, PADS, BYE = 0, 1, 2, 3, 4, 5, 127;
+
+-- What the keyboard sends (channels counted from 0).
+local chKeys, chPads, chButtons = 0, 9, 15;
+local ccShift, ccOctDown, ccOctUp = 20, 24, 25;
+local ccLoop, ccEdit, ccQBank, ccPadMode, ccPlay, ccRec = 28, 33, 34, 35, 36, 37;
+local ccEncoder, ccFader = 70, 20;
+local padNote, padCount = 36, 64;
+
+local modePads, modeClips, modeMute, modeArm = 0, 1, 2, 3;
+local modeNames = { [0] = "MPC Pads", [1] = "Clips", [2] = "Track Mute", [3] = "Rec Arm" };
+local stateStopped = 2;          -- clipProperties State: below this the slot is empty
 
 local ticks = 0;
 local sent = {};                 -- [type] = last data sent
@@ -20,6 +31,13 @@ local qlinkSlot = nil;           -- Q-Link shown on the keyboard
 local qlinkSeen = {};            -- [index] = last "name \0 value"
 local settle = SETTLE_TICKS;
 local boundQLinks = {};
+local shiftHeld = false;
+local padMode = modePads;
+local qlinkBank = 0;             -- 0: Q-Links 1-8, 1: Q-Links 9-16
+local padBankNext = 0;           -- bank whose colours are read next
+local sentPads = {};             -- [bank] = last colour data
+local faderLast = {};            -- [track] = last position, for soft takeover
+local faderHeld = {};            -- [track] = true once the fader reached the volume
 
 local function log(message)
     print("[SMK37 MPC] " .. tostring(message));
@@ -96,17 +114,20 @@ end
 -- changes at once, so those changes only update the reference values.
 local function paramData()
     local count = read(0, function() return mpc.controlSurface.qlinks.GetNumQLinks(); end);
+    local changes, last = 0, nil;
     for index = 0, count - 1 do
         local qlink = boundQLinks[index] or read(nil, function() return mpc.controlSurface.qlinks[index]; end);
         if qlink then
             boundQLinks[index] = qlink;
             local now = qlinkText(qlink);
             if qlinkSeen[index] ~= now then
-                if settle == 0 and qlinkSeen[index] ~= nil then qlinkSlot = index; end
+                if qlinkSeen[index] ~= nil then changes, last = changes + 1, index; end
                 qlinkSeen[index] = now;
             end
         end
     end
+    -- Several at once means a project or page change, not a turned knob.
+    if settle == 0 and changes == 1 then qlinkSlot = last; end
     if qlinkSlot == nil or qlinkSeen[qlinkSlot] == nil then return "\0\0"; end
     return string.char(seven(qlinkSlot)) .. qlinkSeen[qlinkSlot];
 end
@@ -123,18 +144,273 @@ end
 local function onTrackChanged()
     settle = SETTLE_TICKS;
     qlinkSlot = nil;
+    followTrack();
+end
+
+------------------------------------------- PADS ----------------------------------------------
+
+local function aperture()
+    return smk37mpc.clipMatrixAperture;
+end
+
+local function clipsAvailable()
+    return read(false, function() return mpc.features.UseClipWorkflow.value; end) == true;
+end
+
+local function trackCount()
+    return read(0, function() return mpc.tracks.normalTracks.Count.value; end);
+end
+
+local function followTrack()
+    if padMode ~= modeClips then return; end
+    pcall(function()
+        aperture().ActiveMatrix.value = "Normal";
+        aperture().MoveToColumn(mpc.tracks.currentTrack.Index.value);
+    end);
+end
+
+-- The keyboard's LEDs take 7 bits per channel.
+local function rgb(argb, divide)
+    return string.char(((argb >> 16) & 255) // 2 // divide,
+                       ((argb >> 8) & 255) // 2 // divide,
+                       (argb & 255) // 2 // divide);
+end
+
+local function mpcPadColour(index)
+    local colour = read(nil, function() return mpc.controlSurface.pads.virtual[index].Colour.value; end);
+    if colour == nil and read(-1, function() return mpc.controlSurface.pads.CurrentBank.value; end) == index // 16 then
+        colour = read(nil, function() return mpc.controlSurface.pads[index % 16].Colour.value; end);
+    end
+    return rgb(colour or 0, 1);
+end
+
+local function clipColour(row)
+    return read("\0\0\0", function()
+        local cell = aperture().clipProperties[0][row];
+        local state = cell.State.value;
+        if state < stateStopped then
+            return rgb(cell.Selected.value and 0xFFFFFF or 0, 4);
+        elseif state >= 6 then
+            return rgb(0xFF0000, 1);
+        elseif state > stateStopped then
+            return rgb(0x00FF00, 1);
+        end
+        return rgb(cell.Colour.value, 2);
+    end);
+end
+
+local function trackColour(index)
+    if index >= trackCount() then return "\0\0\0"; end
+    return read("\0\0\0", function()
+        local t = mpc.tracks.normalTracks[index];
+        if padMode == modeMute then
+            return rgb(t.Colour.value, t.Mute.value and 8 or 1);
+        end
+        if t.RecArm.value then return rgb(0xFF0000, 1); end
+        return rgb(t.Colour.value, 4);
+    end);
+end
+
+-- One message per tick: a bank of MPC pads in turn, or the 16 pads of the other modes.
+local function updatePads(force)
+    local bank, colours = 127, {};
+    if padMode == modePads then
+        bank = padBankNext;
+        padBankNext = (padBankNext + 1) % (padCount // 16);
+    end
+    for i = 0, 15 do
+        if padMode == modePads then
+            colours[#colours + 1] = mpcPadColour(bank * 16 + i);
+        elseif padMode == modeClips then
+            colours[#colours + 1] = clipColour(i);
+        else
+            colours[#colours + 1] = trackColour(i);
+        end
+    end
+    local data = string.char(bank, padMode) .. table.concat(colours);
+    if force or sentPads[bank] ~= data then
+        sentPads[bank] = data;
+        send(PADS, data);
+    end
+end
+
+local function mapMpcPads(add)
+    for index = 0, padCount - 1 do
+        local note = padNote + index;
+        if add then
+            local ok = pcall(smk37mpc.mappings.pads.AddNoteToVirtualPad, chPads, note, index);
+            if not ok and index < 16 then
+                pcall(smk37mpc.mappings.pads.AddNoteToMpcPad, chPads, note, index);
+            end
+        else
+            pcall(smk37mpc.mappings.pads.RemoveNoteToVirtualPad, chPads, note);
+            pcall(smk37mpc.mappings.pads.RemoveNoteToMpcPad, chPads, note);
+        end
+    end
+end
+
+local function mapScriptPads(add)
+    for index = 0, padCount - 1 do
+        if add then
+            pcall(smk37mpc.mappings.script.AddNoteToScript, chPads, padNote + index);
+        else
+            pcall(smk37mpc.mappings.script.RemoveNoteToScript, chPads, padNote + index);
+        end
+    end
+end
+
+local function setPadMode(mode)
+    if padMode == modePads then mapMpcPads(false); else mapScriptPads(false); end
+    padMode, padBankNext, sentPads = mode, 0, {};
+    if padMode == modePads then mapMpcPads(true); else mapScriptPads(true); end
+    followTrack();
+end
+
+local function cyclePadMode(step)
+    local mode = padMode;
+    repeat
+        mode = (mode + step) % 4;
+    until mode ~= modeClips or clipsAvailable();
+    setPadMode(mode);
+    pcall(function() mpc.ui.ShowTUIFeedback("SMK37 pads: " .. modeNames[mode]); end);
+end
+
+local function hitPad(note)
+    local row = (note - padNote) % 16;
+    if padMode == modeClips then
+        pcall(function()
+            aperture().SelectClip(0, row);
+            aperture().TriggerClip(0, row);
+        end);
+    elseif row < trackCount() then
+        pcall(function()
+            local t = mpc.tracks.normalTracks[row];
+            if padMode == modeMute then
+                t.Mute.value = not t.Mute.value;
+            else
+                t.RecArm.value = not t.RecArm.value;
+            end
+        end);
+    end
+end
+
+--------------------------------------- KNOBS AND FADERS --------------------------------------
+
+-- Same order as Akai's MPK: knobs 1-4 are Q-Links 5-8, knobs 5-8 are Q-Links 1-4.
+local function qlinkForKnob(knob)
+    local row = knob // 4 + 2 * qlinkBank;
+    return (row + 1 - (row % 2) * 2) * 4 + knob % 4;
+end
+
+local function mapKnobs(add)
+    for knob = 0, 7 do
+        pcall(smk37mpc.mappings.controlSurface.qlinks.RemoveInfiniteCCToQLink, chKeys, ccEncoder + knob);
+        if add then
+            pcall(smk37mpc.mappings.controlSurface.qlinks.AddInfiniteCCToQLink,
+                  chKeys, ccEncoder + knob, qlinkForKnob(knob));
+        end
+    end
+end
+
+-- A fader takes over a track's volume once it has reached or crossed it, so
+-- the level never jumps.
+local function moveFader(index, value)
+    if index >= trackCount() then return; end
+    pcall(function()
+        local volume = mpc.tracks.normalTracks[index].Volume;
+        local position, current, before = value / 127, volume.value, faderLast[index];
+        faderLast[index] = position;
+        if not faderHeld[index] then
+            local crossed = before and (before - current) * (position - current) <= 0;
+            if not crossed and math.abs(position - current) > 0.04 then return; end
+            faderHeld[index] = true;
+        end
+        volume.value = position;
+    end);
+end
+
+----------------------------------------- BUTTONS ---------------------------------------------
+
+local function selectTrack(forward)
+    pcall(function()
+        if forward then mpc.tracks.currentTrack.Next(); else mpc.tracks.currentTrack.Previous(); end
+    end);
+end
+
+local function pressButton(cc)
+    if cc == ccPlay then
+        if shiftHeld then mpc.sequencer.Stop(); else mpc.sequencer.TogglePlayStart(); end
+    elseif cc == ccRec then
+        if shiftHeld then mpc.sequencer.Overdub(); else mpc.sequencer.Record(); end
+    elseif cc == ccLoop then
+        mpc.sequencer.Loop.value = not mpc.sequencer.Loop.value;
+    elseif cc == ccEdit then
+        if shiftHeld then mpc.commandManager.Redo(); else mpc.commandManager.Undo(); end
+    elseif cc == ccQBank then
+        qlinkBank = 1 - qlinkBank;
+        mapKnobs(true);
+        pcall(function() mpc.ui.ShowTUIFeedback("SMK37 knobs: Q-Links " .. (qlinkBank == 0 and "1-8" or "9-16")); end);
+    elseif cc == ccPadMode then
+        cyclePadMode(shiftHeld and 3 or 1);
+    elseif shiftHeld and (cc == ccOctDown or cc == ccOctUp) then
+        selectTrack(cc == ccOctUp);
+    end
+end
+
+local buttons = { ccShift, ccOctDown, ccOctUp, ccLoop, ccEdit, ccQBank, ccPadMode, ccPlay, ccRec };
+
+local function mapButtons(add)
+    local script = smk37mpc.mappings.script;
+    for _, cc in ipairs(buttons) do
+        if add then
+            pcall(script.AddCCToScript, chButtons, cc);
+        else
+            pcall(script.RemoveCCToScript, chButtons, cc);
+        end
+    end
+    for fader = 0, 7 do
+        if add then
+            pcall(script.AddCCToScript, chKeys, ccFader + fader);
+        else
+            pcall(script.RemoveCCToScript, chKeys, ccFader + fader);
+        end
+    end
 end
 
 --------------------------- REQUIRED FUNCTIONS -------------------------
 ---------------------------- Called from C++ ---------------------------
 
+function smk37mpc.HandleMIDICC(channel, cc, value)
+    if channel == chKeys and cc >= ccFader and cc < ccFader + 8 then
+        moveFader(cc - ccFader, value);
+    elseif channel ~= chButtons then
+        return;
+    elseif cc == ccShift then
+        shiftHeld = value > 0;
+        pcall(smk37mpc.mappings.controlSurface.qlinks.SetQLinkFineAdjust, shiftHeld);
+    elseif value > 0 then
+        pressButton(cc);
+    end
+end
+
+function smk37mpc.HandleMIDINoteOn(channel, note, velocity)
+    if channel == chPads and velocity > 0 and padMode ~= modePads
+       and note >= padNote and note < padNote + padCount then
+        hitPad(note);
+    end
+end
+
+function smk37mpc.HandleMIDINoteOff(channel, note, velocity)
+end
+
 function smk37mpc.HandleTimer()
     ticks = ticks + 1;
     local force = ticks % REFRESH_TICKS == 0;
-    update(TRACK, trackData(), force);
+    if update(TRACK, trackData(), force) and not force then settle = SETTLE_TICKS; end
     update(PARAM, paramData(), force);
     update(MIXER, mixerData(), force);
     update(TRANSPORT, transportData(), force);
+    updatePads(force or ticks % REFRESH_TICKS < 4);
     if ticks % PING_TICKS == 0 then send(PING); end
     if settle > 0 then settle = settle - 1; end
 end
@@ -142,6 +418,11 @@ end
 function smk37mpc.OnLoad()
     ticks, sent, qlinkSlot, qlinkSeen, boundQLinks = 0, {}, nil, {}, {};
     settle = SETTLE_TICKS;
+    shiftHeld, padMode, qlinkBank, padBankNext = false, modePads, 0, 0;
+    sentPads, faderLast, faderHeld = {}, {}, {};
+    mapButtons(true);
+    mapKnobs(true);
+    mapMpcPads(true);
     pcall(function() mpc.tracks.currentTrack.Index:listen(function() onTrackChanged(); end, deviceName); end);
     smk37mpc.timer.Start(TICK_MS);
     log("ready");
@@ -150,6 +431,10 @@ end
 function smk37mpc.OnUnload()
     smk37mpc.timer.Stop();
     pcall(function() mpc.tracks.currentTrack.Index:stopListening(deviceName); end);
+    pcall(smk37mpc.mappings.controlSurface.qlinks.SetQLinkFineAdjust, false);
+    mapButtons(false);
+    mapKnobs(false);
+    if padMode == modePads then mapMpcPads(false); else mapScriptPads(false); end
     send(BYE);
     log("OnUnload");
 end

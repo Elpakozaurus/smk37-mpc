@@ -20,5 +20,22 @@ Button numbers: 0 SHIFT, 1 FADER BANK, 2 HOME, 3 SAVE, 4 OCT-, 5 OCT+,
 14 FX, 15 SEQ, 16 PLAY, 17 REC. Taken from the SDK's scanner tables; not yet
 checked on a keyboard.
 
+SHIFT with OCT- or OCT+ sends the buttons only and leaves the octave alone.
+
+## With the MPC profile (mpc/SMK37 MPC)
+
+| Control | In the MPC |
+| --- | --- |
+| PLAY, SHIFT+PLAY | play/pause from start, stop |
+| REC, SHIFT+REC | record, overdub |
+| SCL | loop on/off |
+| EDIT, SHIFT+EDIT | undo, redo |
+| SHIFT+OCT- / OCT+ | previous / next track |
+| Encoders | Q-Links, finer with SHIFT |
+| FX | encoders drive Q-Links 1-8 or 9-16 |
+| Faders, both banks | volume of tracks 1-8; a fader acts once it reaches the current level |
+| SEQ, SHIFT+SEQ | pad mode: MPC pads, clips, mute, rec arm |
+| Pads in MPC pads mode | MPC pads, banks A-D |
+
 Faders and wheels send nothing until first moved after power on. Incoming notes
 are ignored; the MPC screen uses SysEx (mpc-protocol.md).

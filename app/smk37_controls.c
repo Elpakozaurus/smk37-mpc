@@ -2,6 +2,7 @@
  * SMK-37 as a MIDI controller: panel events in, MIDI out. The built-in
  * instrument is left silent. MIDI map: docs/controller-midi.md. */
 #include "smk37_controls.h"
+#include "mpc.h"
 #include <string.h>
 
 enum { KEYS = 37, PADS = 16, BANKS = 4, OCTAVES = 3, QUEUE = 128 };
@@ -78,7 +79,7 @@ static void button(unsigned id, int down)
     else buttons_down &= ~bit;
     send(0xb0U | CH_BUTTONS, CC_BUTTON + id, down ? 127 : 0);
     if (!down) return;
-    if (id == SMK37_OCT_DOWN || id == SMK37_OCT_UP) {
+    if ((id == SMK37_OCT_DOWN || id == SMK37_OCT_UP) && !(buttons_down & (1UL << SMK37_SHIFT))) {
         if ((buttons_down & (1UL << SMK37_OCT_DOWN)) && (buttons_down & (1UL << SMK37_OCT_UP)))
             octave_step = OCTAVES;
         else if (id == SMK37_OCT_DOWN && octave_step > 0) --octave_step;
@@ -214,11 +215,15 @@ unsigned smk37_fader_bank(void) { return fader_bank; }
 unsigned smk37_pad_steps(void) { return pad_bank != 0; }
 unsigned smk37_pad_focus(void) { return 0; }
 unsigned smk37_screen_pad_key(unsigned pad) { return pad; }
+/* The MPC's colours while its profile runs, bank colours otherwise. */
 uint32_t smk37_pad_color(unsigned pad, unsigned lit)
 {
     static const uint32_t idle[BANKS] = {0x040804, 0x040410, 0x100804, 0x100410};
     static const uint32_t hit[BANKS] = {0x183010, 0x101838, 0x382008, 0x381038};
-    (void)pad;
+    if (mpc_active()) {
+        const uint8_t *c = mpc_state()->pad_rgb[pad_bank][pad & 15U];
+        return lit ? 0x303030U : ((uint32_t)(c[0] >> 1) << 16) | ((uint32_t)(c[1] >> 1) << 8) | (c[2] >> 1);
+    }
     return lit ? hit[pad_bank] : idle[pad_bank];
 }
 
