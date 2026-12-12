@@ -23,6 +23,7 @@ local ccPadMode, ccPlayStart, ccOverdub = 35, 36, 37;
 local ctPlay, ctStop, ctRec, ctBack, ctForward, ctLeft, ctRight, ctUndo = 40, 41, 42, 43, 44, 45, 46, 47;
 local ctTap, ctMetronome, ctLoop, ctStopClips, ctRedo = 50, 51, 52, 53, 55;
 local ccEncoder, encoders, ccFader = 70, 16, 20;
+local padNote, padCount = 36, 64;
 local modePads, modeClips, modeMute, modeArm = 0, 1, 2, 3;
 local modeNames = { [0] = "MPC Pads", [1] = "Clips", [2] = "Track Mute", [3] = "Rec Arm" };
 local stateStopped = 2;          -- clipProperties State: below this the slot is empty
