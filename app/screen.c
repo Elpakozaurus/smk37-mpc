@@ -366,15 +366,11 @@ extern char keep4[] __asm__("fm1_ble_get_status");
 extern char keep5[] __asm__("fm1_ble_get_device");
 extern char keep6[] __asm__("fm1_bluetooth_configure");
 extern char keep7[] __asm__("fm1_bluetooth_get_status");
-extern char keep8[] __asm__("audio_app_usb_microphone_enable");
-extern char keep9[] __asm__("audio_app_usb_speaker_enable");
-extern char keep10[] __asm__("connectivity_audio_usb_microphone_enable");
-extern char keep11[] __asm__("connectivity_audio_usb_speaker_enable");
 extern char keep12[] __asm__("groove_tuning_capture");
 extern char keep13[] __asm__("groove_tuning_apply");
 extern char keep14[] __asm__("groove_project_apply_edit");
 static char *const volatile sdk_services[] = {
-    keep0, keep1, keep2, keep3, keep4, keep5, keep6, keep7, keep8, keep9, keep10, keep11, keep12, keep13, keep14};
+    keep0, keep1, keep2, keep3, keep4, keep5, keep6, keep7, keep12, keep13, keep14};
 #endif
 
 void groove_screen_init(void)
