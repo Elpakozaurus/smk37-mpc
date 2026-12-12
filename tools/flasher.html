@@ -70,7 +70,8 @@ async function connect(name) {
     if (!navigator.requestMIDIAccess) throw Error('当前浏览器不支持 Web MIDI');
     access = await navigator.requestMIDIAccess({sysex: true});
   }
-  const updater = new FM1Web.Updater(access, await FM1Web.prepare(PACKAGES[name]), status);
+  const updater = new FM1Web.Updater(access, await FM1Web.prepare(PACKAGES[name]), status,
+    {pace: 10});  // the stock firmware may miss an immediate reply
   let info = await updater.connect();
   if (info.migration) info = await updater.connect({force: true});
   return {updater, info};
