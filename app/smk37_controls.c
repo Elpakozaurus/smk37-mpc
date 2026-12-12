@@ -506,6 +506,7 @@ void smk37_controls_run(uint32_t now)
 {
     now_ms = now;
     arp_host_tempo(mpc_active() ? mpc_state()->bpm10 : 0);
+    arp_host_rate(mpc_active() ? mpc_state()->tc_ticks : 0);
     if (arp_run(now) && repeat_on) {
         for (unsigned i = 0; i < PADS; ++i)
             if (pad_note[i] < 128) {

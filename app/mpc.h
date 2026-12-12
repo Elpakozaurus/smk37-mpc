@@ -16,6 +16,7 @@ enum { MPC_MESSAGE_MAX = 64, MPC_TIMEOUT_MS = 5000 };
 struct mpc_view {
     uint16_t number, color, bpm10;
     uint8_t type, slot, flags;
+    uint8_t tc_ticks; /* Time Correct in 24 PPQN ticks, 0: unknown or off */
     char track[21], param[21], value[13], volume[9], preset[21];
     uint8_t pad_mode;
     uint8_t pad_rgb[4][16][3]; /* per keyboard pad bank, 7 bits */

@@ -71,7 +71,8 @@ static void apply(unsigned type, const uint8_t *d, unsigned n)
         take(view.preset, sizeof view.preset, d + used, n - used);
         changed(MPC_AREA_MIXER);
     } else if (type == MPC_TRANSPORT && n >= 3) {
-        /* flags, BPM x10 lo/hi */
+        /* flags, BPM x10 lo/hi, optional Time Correct ticks */
+        view.tc_ticks = n > 3 ? d[3] : 0;
         view.flags = d[0];
         view.bpm10 = (uint16_t)(d[1] | (d[2] << 7));
         changed(MPC_AREA_TRANSPORT);

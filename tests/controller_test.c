@@ -287,6 +287,18 @@ int main(int argc, char **argv)
     sysex(127, "", 0);
     run(100);
     assert(smk37_pad_color(PAD(0), 0) == 0x040804);
+    /* Time Correct from the MPC sets the arpeggiator rate on each change. */
+    arp.rate = 0;
+    sysex(4, "\x00\x00\x0a\x08", 4); run(20); /* 1/8T */
+    assert(arp.rate == 3);
+    arp.rate = 6; /* picked on the keys: kept until Time Correct changes */
+    sysex(4, "\x00\x00\x0a\x08", 4); run(20);
+    assert(arp.rate == 6);
+    sysex(4, "\x00\x00\x0a\x0c", 4); run(20); /* 1/8 */
+    assert(arp.rate == 2);
+    sysex(4, "\x00\x00\x0a\x00", 4); run(20); /* off */
+    assert(arp.rate == 2);
+    sysex(127, "", 0); run(20);
     sent_count = 0;
     puts("controller: all checks passed");
     return 0;

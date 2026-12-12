@@ -16,7 +16,7 @@ the firmware accepts SysEx on.
 | `01` | track | number lo, number hi, red, green, blue (0-127), track type, name (20) | colour bar, number, name |
 | `02` | parameter | Q-Link slot, name (20), `00`, value (12) | large name and value |
 | `03` | mixer | volume (8), `00`, preset name (20) | volume and preset |
-| `04` | transport | flags, BPM x10 lo, BPM x10 hi | play/stop, rec, loop, tempo |
+| `04` | transport | flags, BPM x10 lo, BPM x10 hi, Time Correct in 24 PPQN ticks (0: off) | play/stop, rec, loop, tempo; the ticks set the arpeggiator rate |
 | `05` | pads | bank (0-3, or 127 for all), pad mode (0 MPC pads, 1 clips, 2 mute, 3 rec arm), 16 x red, green, blue (0-127) | pad LEDs, mode in the header |
 | `7F` | bye | none | returns to the normal screen |
 

@@ -11,7 +11,7 @@ static unsigned count, position, repeated, running;
 static arp_output *out;
 static struct { uint8_t channel, note, on; } sounding;
 static uint32_t next_us, off_us, seed, clock_seen_ms;
-static unsigned host_bpm10, swung, clock_used, clock_left, off_ticks;
+static unsigned host_ticks, host_bpm10, swung, clock_used, clock_left, off_ticks;
 static volatile uint32_t clock_ticks;
 
 static const uint8_t ticks_per_step[ARP_RATES] = {24, 16, 12, 8, 6, 4, 3, 2};
@@ -39,7 +39,7 @@ void arp_reset(arp_output *output)
     arp = (struct arp_settings){.octaves = 1, .repeats = 1, .gate = 50, .swing = 50, .rate = 4, .bpm = 120};
     count = position = repeated = running = swung = 0;
     sounding.on = 0;
-    host_bpm10 = 0;
+    host_bpm10 = host_ticks = 0;
     clock_ticks = clock_used = clock_left = off_ticks = 0;
     clock_seen_ms = 0;
     seed = 0x2545f491U;
@@ -93,6 +93,13 @@ void arp_set_latch(unsigned on)
 }
 
 void arp_host_tempo(unsigned bpm10) { host_bpm10 = bpm10; }
+void arp_host_rate(unsigned ticks)
+{
+    if (ticks == host_ticks) return;
+    host_ticks = ticks;
+    for (unsigned i = 0; i < ARP_RATES; ++i)
+        if (ticks_per_step[i] == ticks) arp.rate = (uint8_t)i;
+}
 void arp_midi_clock(void) { ++clock_ticks; }
 
 /* The step's note: an index into the pool sorted by pitch, or as played. */

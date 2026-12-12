@@ -66,7 +66,8 @@ are ignored; the MPC screen uses SysEx (mpc-protocol.md).
 
 ## With the MPC profile (mpc/SMK37 MPC)
 
-Encoders drive Q-Links 1-16. Faders set the volume of tracks 1-8; a fader acts
+Encoders drive Q-Links 1-16. Note repeat and the arpeggiator take the MPC's Time
+Correct value; the RATE keys override it until Time Correct changes. Faders set the volume of tracks 1-8; a fader acts
 once it reaches the current level. Pads are MPC pads A-D, or clips, mute and
 rec arm for the first 16 (SEQ). The transport buttons, track arrows and control
 page do what their names say.

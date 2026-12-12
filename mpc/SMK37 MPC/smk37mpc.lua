@@ -103,7 +103,10 @@ local function transportData()
     if read(0, function() return s.OverdubState.value; end) ~= 0 then flags = flags | 4; end
     if read(false, function() return s.Loop.value; end) == true then flags = flags | 8; end
     local bpm = math.floor(read(0, function() return mpc.project.BPM.value; end) * 10 + 0.5);
-    return string.char(flags, bpm % 128, seven(bpm // 128));
+    -- Time Correct in 24 PPQN ticks (the MPC counts 960 to a quarter); note repeat
+    -- and the arpeggiator follow it. Off reads as less than one tick: 0.
+    local tc = math.floor(read(0, function() return s.GetTCPeriod(); end) / 40);
+    return string.char(flags, bpm % 128, seven(bpm // 128), seven(tc));
 end
 
 local function qlinkText(qlink)
