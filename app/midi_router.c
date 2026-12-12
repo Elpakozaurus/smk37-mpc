@@ -367,16 +367,10 @@ int groove_midi_clock_accept(unsigned source, uint8_t status)
     }
     return source == auto_source;
 }
+/* Controller firmware: incoming notes must not reach the built-in instrument.
+ * The MPC talks to the screen with SysEx (app/mpc.c). */
 void fm1_app_midi_received(unsigned source, const uint8_t *m, size_t n)
 {
-    if (source >= 3 || !m || !n || n > 3) return;
-    unsigned clock = m[0] == 0xf8 || m[0] == 0xfa || m[0] == 0xfb || m[0] == 0xfc || m[0] == 0xf2;
-    if (clock && !groove_midi_clock_accept(source, m[0])) return;
-    (void)fm1_midi_post(m, n);
-    if (m[0] == 0xff) enqueue(2, 0, (config.flags | config.thru) & 7U, 0xff, 0, 0);
-    if (((config.thru >> 3) & 3U) == source && m[0] != 0xff && (m[0] < 0xf0 || clock)) {
-        unsigned ports = config.thru & 7U & ~(1U << source) & fm1_midi_output_ports();
-        enqueue(2, THRU_OWNER + (m[0] & 15U), ports, m[0], n > 1 ? m[1] : 0, n > 2 ? m[2] : 0);
-    }
+    (void)source; (void)m; (void)n;
 }
 uint32_t groove_midi_dropped(void) { return dropped; }

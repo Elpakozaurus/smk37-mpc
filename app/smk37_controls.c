@@ -1,341 +1,227 @@
 /* SPDX-License-Identifier: GPL-3.0-only WITH GPL-3.0-linking-exception
- * Physical controls shared by Pro, Elite, host tests and the workbench. */
+ * SMK-37 as a MIDI controller: panel events in, MIDI out. The built-in
+ * instrument is left silent. MIDI map: docs/controller-midi.md. */
 #include "smk37_controls.h"
-#include "instrument.h"
 #include <string.h>
 
-struct held_note { uint8_t note, channel; };
-/* One ownership table: 37 keys followed by 16 Pads. A release scans it once. */
-static struct held_note held_notes[53];
-static struct fm1_controls panel;
-static uint32_t physical_buttons, shifted_buttons;
-static uint8_t bank, step_pads, pickup, fader_valid, master;
-static uint8_t faders[4], targets[8], target_valid;
-static uint32_t fader_feedback;
-static uint16_t pedal_channels, shortcut_pads, controller_dirty, pressure_dirty;
-static uint8_t pad_navigation[16], pedal_down;
-static uint8_t pad_pressure[16], channel_pressure[16];
-static uint16_t wheel_channels[2];
-static uint8_t wheel_value[2] = {64,0};
-static uint8_t wheel_last_channel[2];
+enum { KEYS = 37, PADS = 16, BANKS = 4, OCTAVES = 3, QUEUE = 128 };
+/* Zero based MIDI channels. */
+enum { CH_KEYS = 0, CH_PADS = 9, CH_BUTTONS = 15 };
+enum { CC_MOD = 1, CC_FADER = 20, CC_BUTTON = 20, CC_SUSTAIN = 64, CC_ENCODER = 70, PAD_NOTE = 36 };
 
-/* FM1 button IDs remain the common application's interface. Physical IDs
- * come exclusively from the Pro/Elite scanner and are never used as MIDI IDs. */
-static const uint8_t button_map[18] = {
-    255,255,8,9,0,1,10,255,3,4,7,255,8,6,2,11,12,13
-};
-static const uint8_t encoder_map[7] = {2,3,4,5,0,1,6};
+static uint8_t key_note[KEYS], pad_note[PADS];
+static uint8_t octave_step, pad_bank, fader_bank, pedal_down, fader_seen, wheel_seen;
+static uint8_t wheel_value[2];
+static uint32_t buttons_down;
+static unsigned presses, last_kind, last_id, last_revision;
+static int last_value;
 
-static int send(unsigned status, unsigned a, unsigned b)
+static struct { uint8_t bytes[3], length, ports; } queue[QUEUE];
+static unsigned head, tail;
+
+void smk37_midi_flush(void)
 {
-    uint8_t bytes[3]={(uint8_t)status,(uint8_t)a,(uint8_t)b};
-    size_t size=(status&0xf0)==0xd0?2:3;
-    if(!groove_midi_local(bytes,size))return 0;
-    smk37_controls_panic();
-    return -1;
-}
-
-static void release(struct held_note *held)
-{
-    if(held->note<128) {
-        unsigned note=held->note,channel=held->channel;
-        held->note=255;
-        for(unsigned i=0;i<53;++i)
-            if(held_notes[i].note==note && held_notes[i].channel==channel) {
-                /* The engine counts each physical press. Retire this one
-                 * while the shared external note keeps its remaining owner. */
-                const uint8_t off[3]={(uint8_t)(0x80|channel),(uint8_t)note,0};
-                if(groove_midi_setting(0,3) && fm1_midi_post(off,3))smk37_controls_panic();
-                return;
-            }
-        (void)send(0x80|channel,note,0);
+    while (tail != head) {
+        unsigned ready = fm1_midi_ready_ports();
+        queue[tail].ports &= (uint8_t)ready;
+        for (unsigned port = 0; port < 3; ++port)
+            if ((queue[tail].ports & (1U << port)) &&
+                fm1_midi_send_port(port, queue[tail].bytes, queue[tail].length) != -2)
+                queue[tail].ports &= (uint8_t)~(1U << port);
+        if (queue[tail].ports) return; /* A busy port keeps the message order. */
+        tail = (tail + 1U) % QUEUE;
     }
 }
 
-/* Shared by initialisation, panic and route edits. Keep one cold reset body;
- * hardware scanning and audio rendering retain their O2 optimisation. */
-__attribute__((noinline)) void groove_midi_panel_reset(void)
+static void send(unsigned status, unsigned a, unsigned b)
 {
-    memset(held_notes,255,sizeof held_notes);
-    memset(pad_pressure,0,sizeof pad_pressure);memset(channel_pressure,0,sizeof channel_pressure);
-    pedal_channels=controller_dirty=pressure_dirty=0;wheel_channels[0]=wheel_channels[1]=0;
-    memset(wheel_last_channel,255,sizeof wheel_last_channel);
+    unsigned next = (head + 1U) % QUEUE;
+    if (next != tail) {
+        queue[head].bytes[0] = (uint8_t)status;
+        queue[head].bytes[1] = (uint8_t)(a & 127U);
+        queue[head].bytes[2] = (uint8_t)(b & 127U);
+        queue[head].length = (status & 0xf0U) == 0xd0U ? 2 : 3;
+        queue[head].ports = (uint8_t)fm1_midi_ready_ports();
+        head = next;
+    }
+    smk37_midi_flush();
 }
 
-/* The control task receives this after the engine resets a track's voices.
- * Retain note/neutral-release owners: other tracks may share the channel. */
-void groove_midi_panel_track_reset(unsigned track)
+static void note_last(unsigned kind, unsigned id, int value)
 {
-    unsigned bit=1U<<groove_midi_input_channel(track);
-    controller_dirty|=bit;pressure_dirty|=bit;
-    memset(wheel_last_channel,255,sizeof wheel_last_channel);
+    last_kind = kind;
+    last_id = id;
+    last_value = value;
+    ++last_revision;
 }
 
+/* The note sent at press time is released, whatever the octave or bank is now. */
+static void release(uint8_t *held, unsigned channel)
+{
+    if (*held < 128) send(0x80U | channel, *held, 0);
+    *held = 255;
+}
+
+static void press(uint8_t *held, unsigned channel, unsigned note, int velocity)
+{
+    release(held, channel);
+    if (velocity <= 0 || note > 127) return;
+    send(0x90U | channel, note, velocity > 127 ? 127U : (unsigned)velocity);
+    *held = (uint8_t)note;
+}
+
+static void button(unsigned id, int down)
+{
+    uint32_t bit = 1UL << id;
+    if (!!(buttons_down & bit) == !!down) return;
+    if (down) buttons_down |= bit;
+    else buttons_down &= ~bit;
+    send(0xb0U | CH_BUTTONS, CC_BUTTON + id, down ? 127 : 0);
+    if (!down) return;
+    if (id == SMK37_OCT_DOWN || id == SMK37_OCT_UP) {
+        if ((buttons_down & (1UL << SMK37_OCT_DOWN)) && (buttons_down & (1UL << SMK37_OCT_UP)))
+            octave_step = OCTAVES;
+        else if (id == SMK37_OCT_DOWN && octave_step > 0) --octave_step;
+        else if (id == SMK37_OCT_UP && octave_step < 2 * OCTAVES) ++octave_step;
+    } else if (id == SMK37_PAD_BANK) {
+        pad_bank = (uint8_t)((pad_bank + (buttons_down & (1UL << SMK37_SHIFT) ? BANKS - 1 : 1)) % BANKS);
+    } else if (id == SMK37_FADER_BANK) {
+        fader_bank ^= 1;
+    }
+    note_last(SMK37_LAST_BUTTON, id, 127);
+}
+
+static void wheel(unsigned which, int value)
+{
+    value = value < 0 ? 0 : value > 127 ? 127 : value;
+    unsigned first = !(wheel_seen & (1U << which));
+    wheel_seen |= (uint8_t)(1U << which);
+    if (wheel_value[which] == value) return;
+    wheel_value[which] = (uint8_t)value;
+    if (first) return; /* Resting position at power on. */
+    if (which) {
+        send(0xb0U | CH_KEYS, CC_MOD, (unsigned)value);
+    } else {
+        unsigned bend = value == 127 ? 16383U : (unsigned)value << 7;
+        send(0xe0U | CH_KEYS, bend & 127U, bend >> 7);
+    }
+    note_last(SMK37_LAST_WHEEL, which, value);
+}
+
+static void fader(unsigned id, int value)
+{
+    static uint8_t position[4];
+    value = value < 0 ? 0 : value > 127 ? 127 : value;
+    unsigned first = !(fader_seen & (1U << id));
+    fader_seen |= (uint8_t)(1U << id);
+    if (!first && position[id] == value) return;
+    position[id] = (uint8_t)value;
+    if (first) return; /* Do not change levels just by powering on. */
+    send(0xb0U | CH_KEYS, CC_FADER + 4U * fader_bank + id, (unsigned)value);
+    note_last(SMK37_LAST_FADER, 4U * fader_bank + id, value);
+}
+
+void smk37_control_event(unsigned kind, unsigned id, int value)
+{
+    if (kind == SMK37_KEY && id < KEYS) {
+        if (value > 0) ++presses;
+        press(&key_note[id], CH_KEYS, 48U + id + 12U * octave_step - 12U * OCTAVES, value);
+    } else if (kind == SMK37_PAD && id < PADS) {
+        unsigned note = PAD_NOTE + PADS * pad_bank + id;
+        press(&pad_note[id], CH_PADS, note, value);
+        if (value > 0) note_last(SMK37_LAST_PAD, PADS * pad_bank + id, value);
+    } else if (kind == SMK37_PRESSURE && id < PADS) {
+        if (pad_note[id] < 128)
+            send(0xa0U | CH_PADS, pad_note[id], value < 0 ? 0U : value > 127 ? 127U : (unsigned)value);
+    } else if (kind == SMK37_ENCODER && id < 8 && value) {
+        /* Relative, two's complement: 1..63 clockwise, 127..65 back. */
+        int step = value > 63 ? 63 : value < -63 ? -63 : value;
+        send(0xb0U | CH_KEYS, CC_ENCODER + id, (unsigned)step & 127U);
+        note_last(SMK37_LAST_KNOB, id, step);
+    } else if (kind == SMK37_FADER && id < 4) {
+        fader(id, value);
+    } else if (kind == SMK37_FADER && id < 6) {
+        wheel(id - 4, value);
+    } else if (kind == SMK37_PEDAL) {
+        unsigned down = value >= 64;
+        if (down != pedal_down) {
+            pedal_down = (uint8_t)down;
+            send(0xb0U | CH_KEYS, CC_SUSTAIN, down ? 127 : 0);
+            note_last(SMK37_LAST_PEDAL, 0, (int)down);
+        }
+    } else if (kind == SMK37_BUTTON && id < SMK37_BUTTONS) {
+        button(id, value);
+    }
+}
+
+/* Lost scanner events could leave notes hanging: release everything. */
 void smk37_controls_panic(void)
 {
-    const uint8_t reset=255;
-    (void)groove_midi_local(&reset,1);
-    groove_midi_panel_reset();
-    memset(pad_navigation,255,sizeof pad_navigation);panel.keys=0;
-    /* Queue loss can discard button-up and encoder events as well as notes. */
-    physical_buttons=shifted_buttons=panel.buttons=shortcut_pads=0;
-    memset(panel.encoders,0,sizeof panel.encoders);
-    pedal_down=0;
-    wheel_value[0]=64;wheel_value[1]=0;
+    for (unsigned i = 0; i < KEYS; ++i) release(&key_note[i], CH_KEYS);
+    for (unsigned i = 0; i < PADS; ++i) release(&pad_note[i], CH_PADS);
+    if (pedal_down) send(0xb0U | CH_KEYS, CC_SUSTAIN, 0);
+    pedal_down = 0;
+    buttons_down = 0;
 }
 
 void smk37_controls_reset(void)
 {
-    memset(&panel,0,sizeof panel);
-    /* Retain physical positions during a route edit; only a full reset changes
-     * them and clears panel navigation. New notes restore controller state. */
-    groove_midi_panel_reset();
-    memset(pad_navigation,255,sizeof pad_navigation);
-    memset(faders,0,sizeof faders);memset(targets,0,sizeof targets);
-    physical_buttons=shifted_buttons=shortcut_pads=bank=step_pads=pickup=fader_valid=target_valid=0;
-    fader_feedback=0;
-    pedal_down=0;master=127;panel.knob=1023;
-    wheel_value[0]=64;wheel_value[1]=0;
+    memset(key_note, 255, sizeof key_note);
+    memset(pad_note, 255, sizeof pad_note);
+    octave_step = OCTAVES;
+    pad_bank = fader_bank = pedal_down = fader_seen = wheel_seen = 0;
+    wheel_value[0] = 64;
+    wheel_value[1] = 0;
+    buttons_down = 0;
+    presses = last_kind = last_id = last_revision = 0;
+    last_value = 0;
+    head = tail = 0;
 }
 
-static void play(struct held_note *held,unsigned note,unsigned velocity,unsigned track,unsigned keyboard)
-{
-    groove_midi_poll();
-    release(held);
-    if(note>=128 || !velocity)return;
-    smk37_screen_note(track,note);
-    unsigned channel=groove_midi_input_channel(track);
-    if(groove_track_role(track)==GROOVE_TRACK_OFF)return;
-    unsigned bit=1U<<channel,restore=controller_dirty&bit;
-    if(keyboard && pedal_down && (restore || !(pedal_channels&bit))) {
-        if(send(0xb0|channel,64,127))return;
-        pedal_channels|=1U<<channel;
-    }
-    for(unsigned w=0;keyboard && w<2;++w) if(wheel_value[w]!=(w?0U:64U) && (restore || !(wheel_channels[w]&bit))) {
-        if(send((w?0xb0:0xe0)|channel,w?1:0,wheel_value[w]))return;
-        wheel_channels[w]|=1U<<channel;
-    }
-    if(pressure_dirty&bit) {
-        if(channel_pressure[channel] && send(0xd0|channel,channel_pressure[channel],0))return;
-        pressure_dirty&=~bit;
-    }
-    if(!send(0x90|channel,note,velocity)) {
-        held->note=note;held->channel=channel;
-        if(keyboard)controller_dirty&=~bit;
-    }
-}
-
-static void pressure(unsigned id,unsigned value)
-{
-    groove_midi_poll();
-    if(held_notes[37+id].note>=128)return;
-    unsigned channel=held_notes[37+id].channel,bit=1U<<channel;
-    if(pad_pressure[id]==value && !(pressure_dirty&bit))return;
-    unsigned previous=pad_pressure[id];
-    pad_pressure[id]=value;
-    unsigned maximum=channel_pressure[channel];
-    /* Only a falling maximum needs a scan. A weaker pad cannot change the
-     * channel's pressure; a rising maximum already supplies the answer. */
-    if(value>maximum)maximum=value;
-    else if(previous==maximum) {
-        maximum=0;
-        for(unsigned i=0;i<16;++i)
-            if(held_notes[37+i].note<128 && held_notes[37+i].channel==channel && pad_pressure[i]>maximum)
-                maximum=pad_pressure[i];
-    } else if(!(pressure_dirty&bit))return;
-    if(channel_pressure[channel]!=maximum || (pressure_dirty&bit)) {
-        if(!send(0xd0|channel,maximum,0)) {
-            channel_pressure[channel]=maximum;
-            pressure_dirty&=~bit;
-        }
-    }
-}
-
-static void fader(unsigned id,unsigned value)
-{
-    unsigned track=4*bank+id;
-    struct groove_view view;groove_get_view(track,0,&view);
-    unsigned target=view.volume, previous=faders[id];
-    unsigned moved=(fader_valid&(1U<<id)) && value!=previous;
-    if(!(target_valid&(1U<<track)) || targets[track]!=target)
-        pickup|=1U<<id;
-    targets[track]=target;target_valid|=1U<<track;
-    /* Match within one MIDI step, or cross the target between ADC samples.
-     * First samples establish positions without changing a saved project. */
-    if((value+1>=target && value<=target+1) ||
-       ((fader_valid&(1U<<id)) && ((previous<=target && value>=target) ||
-                                 (previous>=target && value<=target))))
-        pickup&=~(1U<<id);
-    faders[id]=value;fader_valid|=1U<<id;
-    if(moved && !(pickup&(1U<<id)) && value!=target) {
-        if(groove_midi_setting(track,3)) {
-            groove_control_edit(track,0,(int)value-(int)target,0);
-            targets[track]=value;
-        }
-        groove_midi_fader(track,value);
-    }
-    if(moved) {
-        /* A generation byte preserves repeated motion between UI polls.
-         * Initial ADC samples establish pickup silently. */
-        fader_feedback=((fader_feedback+(1U<<24))&0xff000000U)|(1U<<23)|
-            id|(track<<2)|(value<<5)|(target<<12)|
-            (((pickup>>id)&1U)<<19)|(!!groove_midi_setting(track,3)<<20);
-    }
-}
-
-void smk37_control_event(unsigned kind,unsigned id,int value)
-{
-    if(kind==SMK37_KEY && id<37) {
-        if(!value)release(&held_notes[id]);
-        else {
-            unsigned track=smk37_performance_track(0);
-            int note;
-            if(groove_source_type(track)==GROOVE_SAMPLE) {
-                /* C D E F G A B C: the eight sample slots, independent of OCT.
-                 * Keep the engine's MIDI map for external input and recording. */
-                static const uint8_t slots[13]={0,255,1,255,2,3,255,4,255,5,255,6,7};
-                note=id<13?groove_pad_note(track,slots[id]):128;
-            } else note=48+(int)id+12*smk37_performance_octave(0);
-            play(&held_notes[id],(unsigned)note,(unsigned)value,track,1);
-        }
-    } else if(kind==SMK37_PAD && id<16) {
-        unsigned bit=1U<<id;
-        if(shortcut_pads&bit) {if(!value)shortcut_pads&=~bit;return;}
-        pressure(id,0);release(&held_notes[37+id]);
-        unsigned previous=pad_navigation[id];
-        if(!value) {
-            pad_navigation[id]=255;
-        } else if(physical_buttons&1U) {
-            shortcut_pads|=bit;pad_navigation[id]=255;
-            smk37_screen_shortcut(id);
-        } else {
-            unsigned key=smk37_screen_pad_key(id);
-            if(key<27)pad_navigation[id]=key;
-            else if(!smk37_screen_pad(id,(unsigned)value,step_pads)) {
-                unsigned track=smk37_performance_track(1);
-                unsigned count=groove_pad_count(track);
-                unsigned note=count?groove_pad_note(track,id):48+id+12*smk37_performance_octave(1);
-                play(&held_notes[37+id],note,(unsigned)value,track,0);
-            }
-        }
-        if(previous!=pad_navigation[id]) {
-            panel.keys=0;
-            for(unsigned i=0;i<16;++i)if(pad_navigation[i]<27)panel.keys|=1U<<pad_navigation[i];
-        }
-    } else if(kind==SMK37_PRESSURE && id<16) {
-        pressure(id,(unsigned)value);
-    } else if(kind==SMK37_ENCODER && id<8) {
-        if(id<7) {
-            int sum=panel.encoders[encoder_map[id]]+value;
-            panel.encoders[encoder_map[id]]=sum>32767?32767:sum<-32768?-32768:sum;
-        } else {
-            int next=master+value;master=next<0?0:next>127?127:next;
-            panel.knob=(master*1023U+63U)/127U;
-        }
-    } else if(kind==SMK37_FADER && id<4) fader(id,(unsigned)value);
-    else if(kind==SMK37_FADER && id<6) {
-        unsigned channel=groove_midi_input_channel(smk37_performance_track(0));
-        unsigned wheel=id-4,neutral=wheel?0:64;
-        /* ADC motion beyond a calibrated end stop can repeat the same value.
-         * Keep new channel owners and neutral releases, omit duplicate bends. */
-        if(value!=(int)neutral && wheel_value[wheel]==value &&
-           wheel_last_channel[wheel]==channel)return;
-        wheel_value[wheel]=(uint8_t)value;
-        /* Initial/stationary neutral samples cannot edit a new track.
-         * Return to neutral only on channels that used this wheel. */
-        if(value!=(int)neutral)wheel_channels[wheel]|=1U<<channel;
-        unsigned channels=value==(int)neutral?wheel_channels[wheel]:1U<<channel;
-        while(channels) {
-            unsigned ch=(unsigned)__builtin_ctz(channels);
-            channels&=channels-1;
-            if(send((wheel?0xb0:0xe0)|ch,wheel?1:0,(unsigned)value))return;
-        }
-        wheel_last_channel[wheel]=channel;
-        if(value==(int)neutral)wheel_channels[wheel]=0;
-    } else if(kind==SMK37_PEDAL) {
-        pedal_down=value>=64;
-        if(value>=64) {
-            unsigned track=smk37_performance_track(0);
-            unsigned channel=groove_midi_input_channel(track),bit=1U<<channel;
-            if(!(pedal_channels&bit)) {
-                if(send(0xb0|channel,64,127))return;
-                pedal_channels|=bit;
-            }
-        } else {
-            unsigned channels=pedal_channels;
-            while(channels) {
-                unsigned channel=(unsigned)__builtin_ctz(channels);
-                channels&=channels-1;
-                if(send(0xb0|channel,64,0))return;
-            }
-            pedal_channels=0;
-        }
-    } else if(kind==SMK37_BUTTON && id<18) {
-        unsigned bit=1U<<id, was=physical_buttons&bit;
-        if(!!was==!!value)return;
-        if(value)physical_buttons|=bit;else physical_buttons&=~bit;
-        if(!value)shifted_buttons&=~bit;
-        if(value) {
-            if(physical_buttons&1U)shifted_buttons|=bit&((1U<<9)|(1U<<12)|(1U<<15));
-            if(id==1) {bank^=1;pickup=15;}
-            else if(id==7) {
-                unsigned instrument=!(physical_buttons&1U);
-                step_pads=instrument?0:!step_pads;
-                /* Cancel held menu keys before moving pages. Sounding notes
-                 * retain their original channel until physical release. */
-                memset(pad_navigation,255,sizeof pad_navigation);panel.keys=0;
-                smk37_screen_pad_mode(step_pads,instrument);
-            }
-            else if(id==11)smk37_screen_page(SMK37_PAGE_BLUETOOTH);
-            else if(id==12 && (physical_buttons&1U))smk37_screen_page(SMK37_PAGE_SOURCE);
-            else if(id==15 && (physical_buttons&1U))smk37_screen_page(SMK37_PAGE_MIDI);
-        }
-        /* Bind a shortcut when its physical button is pressed. Releasing
-         * SHIFT first must not turn LFO into ENV or close the SOURCE page. */
-        panel.buttons=0;
-        for(unsigned i=0;i<18;++i)if((physical_buttons&(1U<<i)) && button_map[i]<14) {
-            if((i==12 || i==15) && (shifted_buttons&(1U<<i)))continue;
-            unsigned button=button_map[i];
-            if(i==9 && (shifted_buttons&(1U<<9)))button=5;
-            panel.buttons|=1U<<button;
-        }
-    }
-}
-
+/* The built-in instrument's panel is no longer driven. */
 void smk37_controls_snapshot(struct fm1_controls *out)
 {
-    groove_midi_poll();
-    *out=panel;memset(panel.encoders,0,sizeof panel.encoders);
+    memset(out, 0, sizeof *out);
+    out->knob = 1023;
 }
-unsigned smk37_fader_bank(void) {return bank;}
-unsigned smk37_pad_steps(void) {return step_pads;}
-unsigned smk37_shift(void) {return physical_buttons&1U;}
-unsigned smk37_pad_aftertouch(void)
-{ return channel_pressure[groove_midi_input_channel(smk37_performance_track(1))]; }
-uint32_t smk37_pad_color(unsigned pad,unsigned lit)
+
+unsigned smk37_held_notes(uint8_t notes[37])
 {
-    if(smk37_shift()) {
-        if(pad<8)return pad==smk37_screen_track()?0x183030:0x041010;
-        if(groove_track_role(pad-8)==GROOVE_TRACK_OFF)return 0x040404;
-        struct groove_view view;groove_get_view(pad-8,0,&view);
-        return view.muted?0x301008:0x081808;
-    }
-    return lit?0x183010:step_pads?0x100818:0x040804;
+    unsigned count = 0;
+    for (unsigned i = 0; i < KEYS; ++i)
+        if (key_note[i] < 128) notes[count++] = key_note[i];
+    return count;
 }
-unsigned smk37_pickup_mask(void) {return pickup;}
-uint32_t smk37_fader_feedback(void) {return fader_feedback;}
-unsigned smk37_master_level(void) {return panel.knob;}
-void smk37_master_set(unsigned level)
-{panel.knob=level;master=(level*127U+511U)/1023U;}
-void smk37_controls_release(void)
+unsigned smk37_note_presses(void) { return presses; }
+int smk37_octave(void) { return (int)octave_step - OCTAVES; }
+unsigned smk37_pad_bank(void) { return pad_bank; }
+unsigned smk37_pads_down(void)
 {
-    for(unsigned i=0;i<37;++i)smk37_control_event(SMK37_KEY,i,0);
-    for(unsigned i=0;i<16;++i)smk37_control_event(SMK37_PAD,i,0);
-    for(unsigned i=0;i<18;++i)smk37_control_event(SMK37_BUTTON,i,0);
-    smk37_control_event(SMK37_PEDAL,0,0);
-    /* Navigation releases only moved wheels. An unsolicited neutral CC1
-     * would overwrite the 303's saved envelope modulation just by browsing. */
-    for(unsigned w=0;w<2;++w)if(wheel_value[w]!=(w?0:64))
-        smk37_control_event(SMK37_FADER,4+w,w?0:64);
-    memset(panel.encoders,0,sizeof panel.encoders);
+    unsigned bits = 0;
+    for (unsigned i = 0; i < PADS; ++i)
+        if (pad_note[i] < 128) bits |= 1U << i;
+    return bits;
 }
+unsigned smk37_last(unsigned *id, int *value, unsigned *revision)
+{
+    *id = last_id;
+    *value = last_value;
+    *revision = last_revision;
+    return last_kind;
+}
+
+unsigned smk37_fader_bank(void) { return fader_bank; }
+unsigned smk37_pad_steps(void) { return pad_bank != 0; }
+unsigned smk37_pad_focus(void) { return 0; }
+unsigned smk37_screen_pad_key(unsigned pad) { return pad; }
+uint32_t smk37_pad_color(unsigned pad, unsigned lit)
+{
+    static const uint32_t idle[BANKS] = {0x040804, 0x040410, 0x100804, 0x100410};
+    static const uint32_t hit[BANKS] = {0x183010, 0x101838, 0x382008, 0x381038};
+    (void)pad;
+    return lit ? hit[pad_bank] : idle[pad_bank];
+}
+
+/* Hooks the SDK and the routing code expect from the panel. */
+void groove_midi_panel_reset(void) {}
+void groove_midi_panel_track_reset(unsigned track) { (void)track; }
