@@ -34,6 +34,7 @@ local qlinkSlot = nil;           -- Q-Link shown on the keyboard
 local qlinkSeen = {};            -- [index] = last "name \0 value"
 local settle = SETTLE_TICKS;
 local qlinkColumns, qlinkToggled = false, nil;
+local loggedMoved = nil;
 local boundQLinks = {};
 local padMode = modePads;
 local padBankNext = 0;           -- bank whose colours are read next
@@ -120,7 +121,7 @@ end
 -- changes at once, so those changes only update the reference values.
 local function paramData()
     local count = read(0, function() return mpc.controlSurface.qlinks.GetNumQLinks(); end);
-    local changes, last = 0, nil;
+    local changes, last, moved = 0, nil, {};
     for index = 0, count - 1 do
         local qlink = boundQLinks[index] or read(nil, function() return mpc.controlSurface.qlinks[index]; end);
         if qlink then
@@ -130,10 +131,16 @@ local function paramData()
                 -- The playhead moves by itself during playback.
                 if qlinkSeen[index] ~= nil and now:upper():sub(1, 9) ~= "PLAYHEAD\0" then
                     changes, last = changes + 1, index;
+                    moved[#moved + 1] = index .. " " .. (now:match("^[^%z]*") or "");
                 end
                 qlinkSeen[index] = now;
             end
         end
+    end
+    -- Which Q-Links a knob really turns, for the log.
+    if settle == 0 and changes >= 1 and changes <= 4 then
+        local line = table.concat(moved, ", ");
+        if line ~= loggedMoved then loggedMoved = line; log("Q-Link moved: " .. line); end
     end
     -- Several at once means a project or page change, not a turned knob.
     if settle == 0 and changes == 1 then qlinkSlot = last; end
@@ -356,6 +363,7 @@ local function toggleQlinkLayout()
     qlinkToggled = now;
     qlinkColumns = not qlinkColumns;
     mapKnobs(true);
+    log("Q-Links in " .. (qlinkColumns and "columns" or "rows"));
     pcall(function() mpc.ui.ShowTUIFeedback("SMK37 Q-Links: " .. (qlinkColumns and "columns" or "rows")); end);
 end
 
