@@ -396,7 +396,10 @@ local function arrow(forward)
     local move;
     if globeHeld then move = forward and "MoveDown" or "MoveUp";
     else move = forward and "MoveRight" or "MoveLeft"; end
-    pcall(function() aperture()[move](1); end);
+    -- Move the MPC's own window, as the Launchpad script does; ours follows it.
+    local ok, err = pcall(function() mpc.clipMatrixAperture[move](1); end);
+    if not ok then ok, err = pcall(function() aperture()[move](1); end); end
+    log("clip frame " .. move .. (ok and "" or " failed: " .. tostring(err)));
 end
 
 local function tapTempo()
