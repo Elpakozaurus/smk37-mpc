@@ -40,7 +40,7 @@ scale's triad while SCALE is on.
 | Pads | Left to right |
 | --- | --- |
 | Lower row, as printed | play start, stop (the pause symbol), overdub, one bar back, one bar forward, fine step back, fine step forward, undo |
-| Upper row | play, stop all (stop twice), record, metronome, loop, stop all clips, tap tempo, redo |
+| Upper row | play, stop all (does nothing yet), record, metronome, loop, stop all clips, tap tempo, redo |
 
 Pads are numbered from the lower left, as on the MPC. GLOBE + pad 1 toggles full
 level and GLOBE + pad 2 toggles 16 levels, on any pad page.

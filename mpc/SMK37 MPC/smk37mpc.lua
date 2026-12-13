@@ -387,12 +387,8 @@ local actions = {
     [ctStop] = function() mpc.sequencer.Stop(); end,
     [ctOverdub] = function() mpc.sequencer.Overdub(); end,
     [ctPlay] = function() mpc.sequencer.Play(); end,
-    -- The double press of STOP: stop, then stop again to silence what rings on.
-    [ctStopAll] = function()
-        mpc.sequencer.Stop();
-        mpc.sequencer.Stop();
-        pcall(function() mpc.clipMatrix.StopAllClips(); end);
-    end,
+    -- ctStopAll is left unmapped: calling Stop twice and StopAllClips from here
+    -- left a Live III silent, so it waits for a way to press the MPC's own STOP.
     [ctRec] = function() mpc.sequencer.Record(); end,
     [ctBack] = function() mpc.sequencer.BarBack(); end,
     [ctForward] = function() mpc.sequencer.BarForward(); end,
