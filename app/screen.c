@@ -11,7 +11,7 @@ void groove_screen_control(void);
 void groove_screen_mmc(unsigned command);
 
 enum { BACK = 0x0000, PANEL = 0x18e3, TEXT = 0xef5d, ACCENT = 0x07ff, DIM = 0x738e,
-       GREEN = 0x07e0, AMBER = 0xfd20 };
+       GREEN = 0x07e0, AMBER = 0xfd20, YELLOW = 0xffe0, BLUE = 0x2b5f, RED = 0xf800 };
 /* Five columns per glyph, bit 0 at the top. Digits followed by uppercase. */
 static const uint8_t font[36][5] = {
     {0x3e, 0x51, 0x49, 0x45, 0x3e}, {0, 0x42, 0x7f, 0x40, 0},       {0x42, 0x61, 0x51, 0x49, 0x46},
@@ -56,7 +56,7 @@ static const struct { char letter; uint8_t shape[5]; } lower[] = {
 /* Everything on the screen; a changed part repaints its rows. */
 struct model {
     char header[24], flags[24], chord[CHORD_NAME_SIZE], notes[40], status[24];
-    uint8_t mpc, splash;
+    uint8_t mpc, splash, mode; /* mode: MPC pad mode shown as a banner */
 };
 static struct model shown;
 static struct mpc_view remote;
@@ -193,6 +193,12 @@ static void draw_mpc(void)
     if (shown.status[0]) {
         /* A setting changed on the keyboard takes the mixer's place. */
         big(170, shown.status, 2, AMBER);
+    } else if (shown.mode) {
+        /* What the pads do now, in the colour they have on the keyboard. */
+        static const char *const names[MPC_MODES] = {"", "CLIPS", "MUTE", "REC ARM", "SOLO", "CLIP STOP"};
+        static const uint16_t colors[MPC_MODES] = {0, ACCENT, YELLOW, RED, BLUE, GREEN};
+        fill(0, 154, 240, 46, colors[shown.mode]);
+        big(163, names[shown.mode], 4, BACK);
     } else {
         text(8, 160, "VOL", 1, DIM);
         text(38, 158, m->volume, 2, TEXT);
@@ -323,6 +329,7 @@ static void refresh(uint32_t now)
     memset(&m, 0, sizeof m);
     m.mpc = (uint8_t)mpc_poll(now);
     describe_header(&m);
+    if (m.mpc && !smk37_pad_transport()) m.mode = mpc_state()->pad_mode;
     describe_chord(&m, now);
     describe_last(&m, now);
     if (!started_at) started_at = now ? now : 1U;
@@ -332,7 +339,7 @@ static void refresh(uint32_t now)
         dirty = (1U << BANDS) - 1U;
     } else if (m.mpc) {
         const struct mpc_view *v = mpc_state();
-        if (strcmp(m.status, shown.status)) mark(152, 50);
+        if (strcmp(m.status, shown.status) || m.mode != shown.mode) mark(152, 50);
         if (strcmp(m.header, shown.header) || v->revision[MPC_AREA_TRACK] != remote.revision[MPC_AREA_TRACK])
             mark(0, 62);
         if (v->revision[MPC_AREA_PARAM] != remote.revision[MPC_AREA_PARAM] ||

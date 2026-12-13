@@ -290,6 +290,23 @@ int main(int argc, char **argv)
     sysex(0, "", 0);
     run(100);
     frame(dir, "mpc");
+    { /* A pad mode other than the MPC pads is a banner on the keyboard. */
+        static uint8_t message[50];
+        static const uint16_t colors[] = {0x07ff, 0xffe0, 0xf800, 0x2b5f, 0x07e0};
+        static const char *const names[] = {"mode-clips", "mode-mute", "mode-arm", "mode-solo", "mode-stop"};
+        for (unsigned mode = MPC_MODE_CLIPS; mode < MPC_MODES; ++mode) {
+            message[0] = 127;
+            message[1] = (uint8_t)mode;
+            sysex(MPC_PADS, (const char *)message, sizeof message);
+            run(2500);
+            assert(screen[156 * 240 + 2] == colors[mode - 1]);
+            frame(dir, names[mode - 1]);
+        }
+        message[1] = MPC_MODE_PADS;
+        sysex(MPC_PADS, (const char *)message, sizeof message);
+        run(100);
+        assert(screen[156 * 240 + 2] != 0x07e0);
+    }
     sysex(127, "", 0);
     run(100);
     assert(smk37_pad_color(PAD(0), 0) == 0x040804);

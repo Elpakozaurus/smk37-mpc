@@ -80,3 +80,6 @@ once it reaches the current level. Pads are MPC pads A-D, or clips, or one of
 mute (yellow, pale when muted), solo (blue), rec arm (red) and clip stop
 (green) for the first 16 tracks (SEQ). The transport buttons, track arrows and control
 page do what their names say.
+
+On the keyboard screen any pad mode other than the MPC pads is a banner in the
+colour the pads have: clips, mute, solo, rec arm, clip stop.
