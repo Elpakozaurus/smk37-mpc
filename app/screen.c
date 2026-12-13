@@ -149,24 +149,24 @@ static void append_number(char *out, unsigned size, int value)
     append(out, size, digits + n);
 }
 
+/* The title, for a moment after power on and while nothing is played without an MPC. */
+static void draw_splash(void)
+{
+    music(58, "SMK-37", 6, TEXT);
+    music(116, "for MPC", 4, ACCENT);
+    music(170, "by Elpako", 2, DIM);
+}
+
 static void draw_local(void)
 {
     text(8, 10, shown.header, 1, DIM);
     text(128, 10, shown.flags, 1, AMBER);
     fill(0, 28, 240, 1, PANEL);
     if (shown.chord[0]) music(62, shown.chord, 8, TEXT);
-    else if (!shown.notes[0]) big(78, "SMK37", 5, DIM);
+    else if (!shown.notes[0]) draw_splash();
     music(150, shown.notes, 2, ACCENT);
     fill(0, 196, 240, 44, PANEL);
     big(210, shown.status, 2, TEXT);
-}
-
-/* The title, for a moment after power on or until something is touched. */
-static void draw_splash(void)
-{
-    music(58, "SMK-37", 6, TEXT);
-    music(116, "for MPC", 4, ACCENT);
-    music(170, "by Elpako", 2, DIM);
 }
 
 static void draw_mpc(void)
