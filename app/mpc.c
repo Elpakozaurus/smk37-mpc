@@ -76,6 +76,12 @@ static void apply(unsigned type, const uint8_t *d, unsigned n)
         view.flags = d[0];
         view.bpm10 = (uint16_t)(d[1] | (d[2] << 7));
         changed(MPC_AREA_TRANSPORT);
+    } else if (type == MPC_NOTICE && n >= 1) {
+        /* colour, first line NUL second line */
+        view.notice_colour = d[0] < 6 ? d[0] : 0;
+        unsigned used = take(view.notice[0], sizeof view.notice[0], d + 1, n - 1);
+        take(view.notice[1], sizeof view.notice[1], d + 1 + used, n - 1 - used);
+        changed(MPC_AREA_NOTICE);
     } else if (type == MPC_PADS && n >= 50 && d[1] < MPC_MODES && (d[0] < 4 || d[0] == 127)) {
         /* bank (127: all four), pad mode, 16 x red green blue */
         view.pad_mode = d[1];

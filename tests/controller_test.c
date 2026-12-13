@@ -307,6 +307,15 @@ int main(int argc, char **argv)
         run(100);
         assert(screen[156 * 240 + 2] != 0x07e0);
     }
+    /* A notice covers the MPC screen for five seconds. */
+    sysex(MPC_NOTICE, "\x02" "TRACK 1\0MUTE ON", 16);
+    run(100);
+    assert(screen[2 * 240 + 2] == 0xffe0);
+    frame(dir, "notice");
+    run(2500);
+    sysex(MPC_PING, "", 0);
+    run(2600);
+    assert(screen[2 * 240 + 2] != 0xffe0 && mpc_active());
     sysex(127, "", 0);
     run(100);
     assert(smk37_pad_color(PAD(0), 0) == 0x040804);

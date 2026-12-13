@@ -57,17 +57,19 @@ static const struct { char letter; uint8_t shape[5]; } lower[] = {
 struct model {
     char header[24], flags[24], chord[CHORD_NAME_SIZE], notes[40], status[24];
     uint8_t mpc, splash, mode; /* mode: MPC pad mode shown as a banner */
+    uint8_t notice_colour;
+    char notice[2][13]; /* large confirmation from the MPC, over its screen */
 };
 static struct model shown;
 static struct mpc_view remote;
 
 /* The screen is drawn in bands of 16 rows, one DMA transfer each. */
 enum { ROWS = 16, BANDS = FM1_SCREEN_HEIGHT / ROWS, CHORD_HOLD_MS = 1500, SETTLE_MS = 150,
-       SPLASH_MS = 2500 };
+       SPLASH_MS = 2500, NOTICE_MS = 5000 };
 static uint16_t pixels[FM1_SCREEN_WIDTH * ROWS];
 static unsigned dirty, top, small_letters;
 static unsigned seen_presses, seen_count, seen_last;
-static uint32_t released_at, silent_at, status_at, started_at;
+static uint32_t released_at, silent_at, status_at, started_at, notice_at;
 static unsigned splash_over;
 
 static void mark(unsigned y, unsigned h)
@@ -173,6 +175,15 @@ static void draw_mpc(void)
 {
     const struct mpc_view *m = &remote;
     char digits[12] = "";
+    if (shown.notice[0][0]) {
+        static const uint16_t backs[6] = {BACK, ACCENT, YELLOW, RED, BLUE, GREEN};
+        uint16_t ink = shown.notice_colour ? BACK : TEXT;
+        unsigned two = shown.notice[1][0] != 0;
+        fill(0, 0, 240, 240, backs[shown.notice_colour]);
+        big(two ? 70 : 100, shown.notice[0], 6, ink);
+        if (two) big(135, shown.notice[1], 6, ink);
+        return;
+    }
     fill(0, 0, 240, 6, m->track[0] ? m->color : DIM);
     text(8, 14, "MPC  TRACK", 1, DIM);
     if (m->track[0]) {
@@ -333,9 +344,25 @@ static void refresh(uint32_t now)
     describe_chord(&m, now);
     describe_last(&m, now);
     if (!started_at) started_at = now ? now : 1U;
+    if (m.mpc) {
+        const struct mpc_view *v = mpc_state();
+        if (v->revision[MPC_AREA_NOTICE] != remote.revision[MPC_AREA_NOTICE])
+            notice_at = v->revision[MPC_AREA_NOTICE] ? (now ? now : 1U) : 0;
+        /* A setting changed on the keyboard is worth more than an old notice. */
+        else if (m.status[0] && strcmp(m.status, shown.status))
+            notice_at = 0;
+        if (notice_at && now - notice_at >= NOTICE_MS) notice_at = 0;
+        if (notice_at) {
+            memcpy(m.notice, v->notice, sizeof m.notice);
+            m.notice_colour = v->notice_colour;
+        }
+    } else {
+        notice_at = 0;
+    }
     if (now - started_at >= SPLASH_MS || m.chord[0] || m.notes[0] || m.status[0]) splash_over = 1;
     m.splash = !splash_over;
-    if (m.mpc != shown.mpc || m.splash != shown.splash) {
+    if (m.mpc != shown.mpc || m.splash != shown.splash || m.notice_colour != shown.notice_colour ||
+        memcmp(m.notice, shown.notice, sizeof m.notice)) {
         dirty = (1U << BANDS) - 1U;
     } else if (m.mpc) {
         const struct mpc_view *v = mpc_state();

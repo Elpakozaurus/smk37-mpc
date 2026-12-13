@@ -12,7 +12,7 @@ local PING_TICKS = 20;           -- 1 s; the keyboard leaves the MPC screen afte
 local REFRESH_TICKS = 60;        -- repeat everything every 3 s in case a frame was lost
 local SETTLE_TICKS = 6;          -- ignore Q-Link changes caused by switching tracks
 
-local PING, TRACK, PARAM, MIXER, TRANSPORT, PADS, BYE = 0, 1, 2, 3, 4, 5, 127;
+local PING, TRACK, PARAM, MIXER, TRANSPORT, PADS, NOTICE, BYE = 0, 1, 2, 3, 4, 5, 6, 127;
 
 -- What the keyboard sends (channels counted from 0).
 local chKeys, chPads, chButtons = 0, 9, 15;
@@ -71,6 +71,12 @@ end
 
 local function seven(n)
     return math.max(0, math.min(127, math.floor(n)));
+end
+
+-- Two large lines the keyboard shows for 5 s, on one of these backgrounds.
+local white, cyan, yellow, red, blue, green = 0, 1, 2, 3, 4, 5;
+local function notice(colour, top, bottom)
+    send(NOTICE, string.char(colour) .. ascii(top, 12) .. "\0" .. ascii(bottom or "", 12));
 end
 
 local function trackData()
@@ -320,6 +326,12 @@ local function setPadMode(mode)
     followTrack();
 end
 
+local modeTitles = {
+    [modePads] = { white, "MPC", "PADS" }, [modeClips] = { cyan, "CLIPS" },
+    [modeMute] = { yellow, "TRACK", "MUTE" }, [modeSolo] = { blue, "TRACK", "SOLO" },
+    [modeArm] = { red, "REC", "ARM" }, [modeStop] = { green, "CLIP", "STOP" },
+};
+
 local function cyclePadMode(step)
     local at, mode = 1, nil;
     for i, m in ipairs(modeOrder) do
@@ -330,6 +342,7 @@ local function cyclePadMode(step)
         mode = modeOrder[at];
     until (mode ~= modeClips and mode ~= modeStop) or clipsAvailable();
     setPadMode(mode);
+    notice(table.unpack(modeTitles[mode]));
     pcall(function() mpc.ui.ShowTUIFeedback("SMK37 pads: " .. modeNames[mode]); end);
 end
 
@@ -342,15 +355,25 @@ local function hitPad(note)
             aperture().TriggerClip(column, scene);
         end);
     elseif row < trackCount() then
-        if padMode == modeStop then return stopTrack(row); end
+        local name = "TRACK " .. (row + 1);
+        if padMode == modeStop then
+            stopTrack(row);
+            return notice(green, name, "STOP");
+        end
         pcall(function()
             local t = mpc.tracks.normalTracks[row];
             if padMode == modeMute then
-                t.Mute.value = not t.Mute.value;
+                local on = not t.Mute.value;
+                t.Mute.value = on;
+                notice(yellow, name, on and "MUTE ON" or "MUTE OFF");
             elseif padMode == modeSolo then
-                t.Solo.value = not t.Solo.value;
+                local on = not t.Solo.value;
+                t.Solo.value = on;
+                notice(blue, name, on and "SOLO ON" or "SOLO OFF");
             else
-                t.RecArm.value = not t.RecArm.value;
+                local on = not t.RecArm.value;
+                t.RecArm.value = on;
+                notice(red, name, on and "ARM ON" or "ARM OFF");
             end
         end);
     end
@@ -385,6 +408,7 @@ local function toggleQlinkLayout()
     qlinkToggled = now;
     qlinkColumns = not qlinkColumns;
     mapKnobs(true);
+    notice(white, "Q-LINKS", qlinkColumns and "COLUMNS" or "ROWS");
     log("Q-Links in " .. (qlinkColumns and "columns" or "rows"));
     pcall(function() mpc.ui.ShowTUIFeedback("SMK37 Q-Links: " .. (qlinkColumns and "columns" or "rows")); end);
 end
@@ -480,12 +504,20 @@ local actions = {
     -- The fine step of the locate window (by the TC value).
     [ctLeft] = function() mpc.sequencer.StepBack(); end,
     [ctRight] = function() mpc.sequencer.StepForward(); end,
-    [ctUndo] = function() mpc.commandManager.Undo(); end,
+    [ctUndo] = function() mpc.commandManager.Undo(); notice(white, "UNDO"); end,
     [ctTap] = tapTempo,
-    [ctMetronome] = function() mpc.sequencer.MetronomeEnabled.value = not mpc.sequencer.MetronomeEnabled.value; end,
-    [ctLoop] = function() mpc.sequencer.Loop.value = not mpc.sequencer.Loop.value; end,
-    [ctStopClips] = function() mpc.clipMatrix.StopAllClips(); end,
-    [ctRedo] = function() mpc.commandManager.Redo(); end,
+    [ctMetronome] = function()
+        local on = not mpc.sequencer.MetronomeEnabled.value;
+        mpc.sequencer.MetronomeEnabled.value = on;
+        notice(white, "METRONOME", on and "ON" or "OFF");
+    end,
+    [ctLoop] = function()
+        local on = not mpc.sequencer.Loop.value;
+        mpc.sequencer.Loop.value = on;
+        notice(white, "LOOP", on and "ON" or "OFF");
+    end,
+    [ctStopClips] = function() mpc.clipMatrix.StopAllClips(); notice(green, "STOP", "ALL CLIPS"); end,
+    [ctRedo] = function() mpc.commandManager.Redo(); notice(white, "REDO"); end,
 };
 
 local function mapButtons(add)
