@@ -33,9 +33,11 @@ int fm1_screen_submit(unsigned x, unsigned y, unsigned w, unsigned h, uint16_t *
     memcpy(screen + y * 240, p, w * h * 2);
     return 0;
 }
-unsigned fm1_midi_ready_ports(void) { return 1U << FM1_MIDI_USB; }
+static unsigned ports = 1U << FM1_MIDI_USB, ble_count;
+unsigned fm1_midi_ready_ports(void) { return ports; }
 int fm1_midi_send_port(unsigned port, const uint8_t *m, size_t n)
 {
+    if (port == FM1_MIDI_BLE) { ++ble_count; return 0; }
     assert(port == FM1_MIDI_USB && n >= 2 && sent_count < 512);
     if (busy) return -2;
     memset(sent[sent_count], 0, 3);
@@ -198,6 +200,18 @@ int main(int argc, char **argv)
     busy = 0;
     run(20);
     expect(0x90, 60, 1); expect(0x80, 60, 0); nothing();
+
+    /* USB that nobody reads does not hold back Bluetooth, even for long. */
+    ports |= 1U << FM1_MIDI_BLE;
+    busy = 1;
+    ble_count = 0;
+    for (unsigned i = 0; i < 300; ++i) { key(12, 1); key(12, 0); }
+    assert(ble_count == 600);
+    nothing();
+    busy = 0;
+    ports = 1U << FM1_MIDI_USB;
+    run(20);
+    sent_count = 0;
 
     /* SCALE: keys snap to C major; a pad picks the scale, GLOBE the root. */
     tap(SMK37_SCALE);

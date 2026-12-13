@@ -7,7 +7,7 @@
 #include "mpc.h"
 #include <string.h>
 
-enum { KEYS = 37, PADS = 16, BANKS = 4, OCTAVES = 3, QUEUE = 256, VOICES = 6 };
+enum { KEYS = 37, PADS = 16, BANKS = 4, OCTAVES = 3, QUEUE = 256, PORTS = 3, VOICES = 6 };
 /* PAD BANK walks the pages: A, control, B, C, D. */
 /* Zero based MIDI channels. */
 enum { CH_PADS = 9, CH_BUTTONS = 15 };
@@ -29,7 +29,7 @@ static unsigned presses, status_revision, turns;
 static char status[24];
 
 static struct { uint8_t bytes[3], length, ports; } queue[QUEUE];
-static unsigned head, tail;
+static unsigned head, tail[PORTS];
 
 static const uint16_t scales[] = {0xab5 /* major */, 0x5ad /* minor */, 0x9ad /* harmonic */,
     0x6ad /* dorian */, 0x6b5 /* mixolydian */, 0x295 /* pentatonic */, 0x4a9 /* minor penta */,
@@ -40,31 +40,29 @@ enum { SCALES = sizeof scales / sizeof *scales };
 
 /* ---------------------------------------------------------------- output */
 
+/* Every port reads the queue at its own pace: USB with nobody listening must not
+ * hold back Bluetooth. */
 static void flush(void)
 {
-    while (tail != head) {
-        unsigned ready = fm1_midi_ready_ports();
-        queue[tail].ports &= (uint8_t)ready;
-        for (unsigned port = 0; port < 3; ++port)
-            if ((queue[tail].ports & (1U << port)) &&
-                fm1_midi_send_port(port, queue[tail].bytes, queue[tail].length) != -2)
-                queue[tail].ports &= (uint8_t)~(1U << port);
-        if (queue[tail].ports) return; /* A busy port keeps the message order. */
-        tail = (tail + 1U) % QUEUE;
-    }
+    unsigned ready = fm1_midi_ready_ports();
+    for (unsigned port = 0; port < PORTS; ++port)
+        for (; tail[port] != head; tail[port] = (tail[port] + 1U) % QUEUE)
+            if ((queue[tail[port]].ports & ready & (1U << port)) &&
+                fm1_midi_send_port(port, queue[tail[port]].bytes, queue[tail[port]].length) == -2)
+                break; /* A busy port keeps its own message order. */
 }
 
 static void send(unsigned message, unsigned a, unsigned b)
 {
     unsigned next = (head + 1U) % QUEUE;
-    if (next != tail) {
-        queue[head].bytes[0] = (uint8_t)message;
-        queue[head].bytes[1] = (uint8_t)(a & 127U);
-        queue[head].bytes[2] = (uint8_t)(b & 127U);
-        queue[head].length = (message & 0xf0U) == 0xd0U ? 2 : 3;
-        queue[head].ports = (uint8_t)fm1_midi_ready_ports();
-        head = next;
-    }
+    for (unsigned port = 0; port < PORTS; ++port) /* a port left far behind loses its oldest */
+        if (next == tail[port]) tail[port] = (tail[port] + 1U) % QUEUE;
+    queue[head].bytes[0] = (uint8_t)message;
+    queue[head].bytes[1] = (uint8_t)(a & 127U);
+    queue[head].bytes[2] = (uint8_t)(b & 127U);
+    queue[head].length = (message & 0xf0U) == 0xd0U ? 2 : 3;
+    queue[head].ports = (uint8_t)fm1_midi_ready_ports();
+    head = next;
     flush();
 }
 
@@ -579,7 +577,8 @@ void smk37_controls_reset(void)
     memset(key, 0, sizeof key);
     memset(pad_note, 255, sizeof pad_note);
     memset(sounding, 0, sizeof sounding);
-    head = tail = 0;
+    head = 0;
+    memset(tail, 0, sizeof tail);
     defaults();
     help_page = pad_page = control_page = knob_bank = fader_bank = pedal_down = fader_seen = wheel_seen = 0;
     bt_on = 1;
