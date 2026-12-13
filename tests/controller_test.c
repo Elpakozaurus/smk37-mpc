@@ -153,6 +153,10 @@ int main(int argc, char **argv)
     smk37_control_event(SMK37_PAD, PAD(3), 0); expect(0x89, 38, 0);
     for (unsigned i = 0; i < 4; ++i) pad_bank();
     assert(smk37_pad_transport());
+    tap(SMK37_SEQ); /* leaves the control page for the SEQ pad modes */
+    assert(!smk37_pad_transport() && smk37_pad_bank() == 0);
+    pad_bank(); /* back to it */
+    assert(smk37_pad_transport()); sent_count = 0;
     hold(SMK37_GLOBE);
     smk37_control_event(SMK37_PAD, PAD(1), 90); smk37_control_event(SMK37_PAD, PAD(1), 0);
     let(SMK37_GLOBE); sent_count = 0;

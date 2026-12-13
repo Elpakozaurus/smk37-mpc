@@ -419,6 +419,8 @@ static void button(unsigned id, int down)
         } else if (id >= SMK37_PLAY && id < SMK37_BUTTONS) {
             static const char *const names[6] = {"PLAY", "STOP", "REC", "PAD MODE", "PLAY START", "OVERDUB"};
             say(names[id - SMK37_PLAY]);
+            /* SEQ picks what the pads do, so it leaves the control page. */
+            if (id == SMK37_SEQ && page == CONTROL_PAGE) page = 0;
         }
         return;
     }

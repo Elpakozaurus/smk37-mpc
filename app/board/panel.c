@@ -7,7 +7,11 @@
 
 static uint32_t virtual_leds;
 static uint16_t button_leds;
-static uint8_t rgb_buffer[420] __attribute__((aligned(4)));
+/* The data line can glitch high as SPI takes it over. The LEDs count that as a
+ * bit, shifting every colour, unless a full reset gap (over 280 us) follows it
+ * before the first colour. */
+enum { RGB_LEAD = 256, RGB_TAIL = 4 };
+static uint8_t rgb_buffer[RGB_LEAD + 16 * 24 + RGB_TAIL] __attribute__((aligned(4)));
 static uint32_t rgb_colors[16];
 static unsigned rgb_dirty=0xffff;
 static const uint8_t rgb_map[16]={0,15,14,13,12,11,10,9,1,2,3,4,5,6,7,8};
@@ -55,7 +59,7 @@ void smk37_rgb_service(void)
         unsigned rgb=rgb_colors[i],grb=((rgb&0xff00)<<8)|((rgb>>8)&0xff00)|(rgb&255);
         for(unsigned n=0;n<6;++n) {
             uint32_t word=nibble[(grb>>(20-4*n))&15];
-            memcpy(rgb_buffer+36+24*rgb_map[i]+4*n,&word,4);
+            memcpy(rgb_buffer+RGB_LEAD+24*rgb_map[i]+4*n,&word,4);
         }
     }
     /* One task owns SPI1: finish LCD, keep CS high during RGB DMA, restore. */
