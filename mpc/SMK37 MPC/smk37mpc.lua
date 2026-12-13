@@ -10,6 +10,7 @@ local outPort = 0;
 local TICK_MS = 50;
 local PING_TICKS = 20;           -- 1 s; the keyboard leaves the MPC screen after 5 s of silence
 local REFRESH_TICKS = 60;        -- repeat everything every 3 s in case a frame was lost
+local MODE_TICKS = 6;            -- quiet time after SEQ before the pads change
 local SETTLE_TICKS = 6;          -- ignore Q-Link changes caused by switching tracks
 
 local PING, TRACK, PARAM, MIXER, TRANSPORT, PADS, NOTICE, BYE = 0, 1, 2, 3, 4, 5, 6, 127;
@@ -44,6 +45,7 @@ local padMode = modePads;
 local padBankNext = 0;           -- bank whose colours are read next
 local sentPads = {};             -- [bank] = last colour data
 local watched = {};              -- track, loop and metronome as last seen
+local wantedMode, wantedTick;    -- pad mode SEQ picked, not applied yet
 local faderLast = {};            -- [track] = last position, for soft takeover
 local faderHeld = {};            -- [track] = true once the fader reached the volume
 local lastTap = nil;             -- time of the previous tap tempo hit
@@ -320,10 +322,16 @@ local function mapScriptPads(add)
 end
 
 local function setPadMode(mode)
-    if padMode == modePads then mapMpcPads(false); else mapScriptPads(false); end
+    -- All other modes share one mapping: remap only to or from the MPC pads.
+    local remap = (padMode == modePads) ~= (mode == modePads);
+    if remap then
+        if padMode == modePads then mapMpcPads(false); else mapScriptPads(false); end
+    end
     padMode, padBankNext, sentPads = mode, 0, {};
     showClipWindow(mode == modeClips);
-    if padMode == modePads then mapMpcPads(true); else mapScriptPads(true); end
+    if remap then
+        if padMode == modePads then mapMpcPads(true); else mapScriptPads(true); end
+    end
     followTrack();
 end
 
@@ -333,17 +341,28 @@ local modeTitles = {
     [modeArm] = { red, "REC", "ARM" }, [modeStop] = { green, "CLIP", "STOP" },
 };
 
+-- SEQ only picks a mode; it takes effect once the presses stop, so that a burst
+-- of them does not remap the pads over and over (the MPC has crashed on it).
 local function cyclePadMode(step)
     local at, mode = 1, nil;
     for i, m in ipairs(modeOrder) do
-        if m == padMode then at = i; end
+        if m == (wantedMode or padMode) then at = i; end
     end
     repeat
         at = (at - 1 + step) % #modeOrder + 1;
         mode = modeOrder[at];
     until (mode ~= modeClips and mode ~= modeStop) or clipsAvailable();
-    setPadMode(mode);
+    wantedMode, wantedTick = mode, ticks;
     notice(table.unpack(modeTitles[mode]));
+end
+
+local function applyPadMode()
+    if not wantedMode or ticks - wantedTick < MODE_TICKS then return; end
+    local mode = wantedMode;
+    wantedMode = nil;
+    if mode == padMode then return; end
+    log("pad mode: " .. modeNames[mode]);
+    setPadMode(mode);
     pcall(function() mpc.ui.ShowTUIFeedback("SMK37 pads: " .. modeNames[mode]); end);
 end
 
@@ -599,6 +618,7 @@ function smk37mpc.HandleTimer()
     updatePads(force or ticks % REFRESH_TICKS < 4);
     if ticks % PING_TICKS == 0 then send(PING); end
     watch();
+    applyPadMode();
     if settle > 0 then settle = settle - 1; end
 end
 
@@ -607,6 +627,7 @@ function smk37mpc.OnLoad()
     settle = SETTLE_TICKS;
     padMode, padBankNext, lastTap = modePads, 0, nil;
     sentPads, faderLast, faderHeld, watched = {}, {}, {}, {};
+    wantedMode = nil;
     mapButtons(true);
     mapKnobs(true);
     mapMpcPads(true);
