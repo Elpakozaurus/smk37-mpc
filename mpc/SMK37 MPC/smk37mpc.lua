@@ -359,15 +359,21 @@ end
 local function setPadMode(mode)
     -- All other modes share one mapping: remap only to or from the MPC pads.
     local remap = (padMode == modePads) ~= (mode == modePads);
+    -- The MPC has crashed while changing modes: log each step to see where.
     if remap then
+        log("step: unmap pads");
         if padMode == modePads then mapMpcPads(false); else mapScriptPads(false); end
     end
     padMode, padBankNext, sentPads = mode, 0, {};
+    log("step: clip window");
     showClipWindow(mode);
     if remap then
+        log("step: map pads");
         if padMode == modePads then mapMpcPads(true); else mapScriptPads(true); end
     end
+    log("step: follow track");
     followTrack();
+    log("step: done");
 end
 
 local modeTitles = {
