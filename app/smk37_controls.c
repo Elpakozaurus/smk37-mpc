@@ -26,7 +26,7 @@ static uint8_t wheel_value[2], shape[VOICES], shape_size, chord_keys[VOICES], ch
 static uint8_t repeat_velocity[PADS];
 static uint16_t control_down;
 static uint32_t buttons_down, buttons_used, tap_at, now_ms;
-static unsigned presses, status_revision;
+static unsigned presses, status_revision, turns;
 static char status[24];
 
 static struct { uint8_t bytes[3], length, ports; } queue[QUEUE];
@@ -497,6 +497,7 @@ void smk37_control_event(unsigned kind, unsigned id, int value)
         if (pad_note[id] < 128)
             send(0xa0U | CH_PADS, pad_note[id], value < 0 ? 0U : value > 127 ? 127U : (unsigned)value);
     } else if (kind == SMK37_ENCODER && id < 8 && value) {
+        ++turns;
         /* Relative, two's complement: 1..63 clockwise, 127..65 back. */
         int step = value > 63 ? 63 : value < -63 ? -63 : value;
         unsigned number = 8U * knob_bank + id;
@@ -584,6 +585,7 @@ unsigned smk37_held_notes(uint8_t notes[37])
     return count;
 }
 unsigned smk37_note_presses(void) { return presses; }
+unsigned smk37_knob_turns(void) { return turns; }
 int smk37_octave(void) { return (int)octave_step - OCTAVES; }
 unsigned smk37_pad_bank(void) { return page > CONTROL_PAGE ? page - 1U : 0; }
 unsigned smk37_pad_transport(void) { return page == CONTROL_PAGE; }

@@ -311,15 +311,27 @@ int main(int argc, char **argv)
         run(100);
         assert(screen[156 * 240 + 2] != 0x07e0);
     }
-    /* A notice covers the MPC screen for five seconds. */
-    sysex(MPC_NOTICE, "\x02" "TRACK 1\0MUTE ON", 16);
-    run(100);
-    assert(screen[2 * 240 + 2] == 0xffe0);
-    frame(dir, "notice");
-    run(2500);
-    sysex(MPC_PING, "", 0);
-    run(2600);
-    assert(screen[2 * 240 + 2] != 0xffe0 && mpc_active());
+    /* A notice takes the parameter panel for five seconds; the rest stays. */
+    {
+        static uint16_t before[240 * 240];
+        memcpy(before, screen, sizeof before);
+        sysex(MPC_NOTICE, "\x02" "TRACK 1\0MUTE ON", 16);
+        run(100);
+        assert(memcmp(screen + 62 * 240, before + 62 * 240, 90 * 240 * 2));
+        assert(!memcmp(screen, before, 62 * 240 * 2) && !memcmp(screen + 152 * 240, before + 152 * 240, 88 * 240 * 2));
+        frame(dir, "notice");
+        run(2500);
+        sysex(MPC_PING, "", 0);
+        run(2600);
+        assert(!memcmp(screen + 62 * 240, before + 62 * 240, 90 * 240 * 2) && mpc_active());
+        /* A knob turn gives the panel back at once. */
+        sysex(MPC_NOTICE, "\x00" "LOOP\0ON", 8);
+        run(100);
+        smk37_control_event(SMK37_ENCODER, 0, 1);
+        run(100);
+        assert(!memcmp(screen + 62 * 240, before + 62 * 240, 90 * 240 * 2));
+        sent_count = 0;
+    }
     sysex(127, "", 0);
     run(100);
     assert(smk37_pad_color(PAD(0), 0) == 0x040804);

@@ -68,7 +68,7 @@ enum { ROWS = 16, BANDS = FM1_SCREEN_HEIGHT / ROWS, CHORD_HOLD_MS = 1500, SETTLE
        SPLASH_MS = 2500, NOTICE_MS = 5000 };
 static uint16_t pixels[FM1_SCREEN_WIDTH * ROWS];
 static unsigned dirty, top, small_letters;
-static unsigned seen_presses, seen_count, seen_last;
+static unsigned seen_presses, seen_count, seen_last, notice_presses, notice_turns;
 static uint32_t released_at, silent_at, status_at, started_at, notice_at;
 static unsigned splash_over;
 
@@ -175,15 +175,6 @@ static void draw_mpc(void)
 {
     const struct mpc_view *m = &remote;
     char digits[12] = "";
-    if (shown.notice[0][0]) {
-        static const uint16_t backs[6] = {BACK, ACCENT, YELLOW, RED, BLUE, GREEN};
-        uint16_t ink = shown.notice_colour ? BACK : TEXT;
-        unsigned two = shown.notice[1][0] != 0;
-        fill(0, 0, 240, 240, backs[shown.notice_colour]);
-        big(two ? 70 : 100, shown.notice[0], 6, ink);
-        if (two) big(135, shown.notice[1], 6, ink);
-        return;
-    }
     fill(0, 0, 240, 6, m->track[0] ? m->color : DIM);
     text(8, 14, "MPC  TRACK", 1, DIM);
     if (m->track[0]) {
@@ -193,7 +184,14 @@ static void draw_mpc(void)
     text(132, 14, shown.header, 1, DIM);
     text(8, 32, m->track[0] ? m->track : "CONNECTED", 2, TEXT);
     fill(0, 62, 240, 90, PANEL);
-    if (shown.chord[0]) {
+    if (shown.notice[0][0]) {
+        /* A confirmation from the MPC, laid out like a Q-Link parameter. */
+        static const uint16_t inks[6] = {ACCENT, ACCENT, YELLOW, RED, BLUE, GREEN};
+        const char *name = shown.notice[0], *value = shown.notice[1];
+        if (!value[0]) value = name, name = "";
+        text(8, 72, name, 2, inks[shown.notice_colour]);
+        text(8, 104, value, strlen(value) > 9 ? 3 : 4, TEXT);
+    } else if (shown.chord[0]) {
         /* Playing a chord takes over the parameter area. */
         music(74, shown.chord, 6, TEXT);
         music(128, shown.notes, 2, ACCENT);
@@ -346,8 +344,14 @@ static void refresh(uint32_t now)
     if (!started_at) started_at = now ? now : 1U;
     if (m.mpc) {
         const struct mpc_view *v = mpc_state();
-        if (v->revision[MPC_AREA_NOTICE] != remote.revision[MPC_AREA_NOTICE])
+        if (v->revision[MPC_AREA_NOTICE] != remote.revision[MPC_AREA_NOTICE]) {
             notice_at = v->revision[MPC_AREA_NOTICE] ? (now ? now : 1U) : 0;
+            notice_presses = smk37_note_presses();
+            notice_turns = smk37_knob_turns();
+        }
+        /* Playing or turning a knob takes the panel back. */
+        else if (notice_presses != smk37_note_presses() || notice_turns != smk37_knob_turns())
+            notice_at = 0;
         /* A setting changed on the keyboard is worth more than an old notice. */
         else if (m.status[0] && strcmp(m.status, shown.status))
             notice_at = 0;
@@ -361,8 +365,7 @@ static void refresh(uint32_t now)
     }
     if (now - started_at >= SPLASH_MS || m.chord[0] || m.notes[0] || m.status[0]) splash_over = 1;
     m.splash = !splash_over;
-    if (m.mpc != shown.mpc || m.splash != shown.splash || m.notice_colour != shown.notice_colour ||
-        memcmp(m.notice, shown.notice, sizeof m.notice)) {
+    if (m.mpc != shown.mpc || m.splash != shown.splash) {
         dirty = (1U << BANDS) - 1U;
     } else if (m.mpc) {
         const struct mpc_view *v = mpc_state();
@@ -370,7 +373,8 @@ static void refresh(uint32_t now)
         if (strcmp(m.header, shown.header) || v->revision[MPC_AREA_TRACK] != remote.revision[MPC_AREA_TRACK])
             mark(0, 62);
         if (v->revision[MPC_AREA_PARAM] != remote.revision[MPC_AREA_PARAM] ||
-            strcmp(m.chord, shown.chord) || strcmp(m.notes, shown.notes))
+            strcmp(m.chord, shown.chord) || strcmp(m.notes, shown.notes) ||
+            m.notice_colour != shown.notice_colour || memcmp(m.notice, shown.notice, sizeof m.notice))
             mark(62, 90);
         if (v->revision[MPC_AREA_MIXER] != remote.revision[MPC_AREA_MIXER]) mark(152, 50);
         if (v->revision[MPC_AREA_TRANSPORT] != remote.revision[MPC_AREA_TRANSPORT]) mark(202, 38);

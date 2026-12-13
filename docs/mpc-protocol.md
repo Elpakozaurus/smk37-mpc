@@ -18,7 +18,7 @@ the firmware accepts SysEx on.
 | `03` | mixer | volume (8), `00`, preset name (20) | volume and preset |
 | `04` | transport | flags, BPM x10 lo, BPM x10 hi, Time Correct in 24 PPQN ticks (0: off) | play/stop, rec, loop, tempo; the ticks set the arpeggiator rate |
 | `05` | pads | bank (0-3, or 127 for all), pad mode (0 MPC pads, 1 clips, 2 mute, 3 rec arm, 4 solo, 5 clip stop), 16 x red, green, blue (0-127) | pad LEDs, mode in the header |
-| `06` | notice | colour (0 white on black, 1 cyan, 2 yellow, 3 red, 4 blue, 5 green), line (12), `00`, line (12) | both lines large over the MPC screen for 5 s |
+| `06` | notice | colour (0 white on black, 1 cyan, 2 yellow, 3 red, 4 blue, 5 green), line (12), `00`, line (12) | first line as a name, second large, in the parameter panel for 5 s or until a key or knob is used |
 | `7F` | bye | none | returns to the normal screen |
 
 Numbers in brackets are the longest text kept. Transport flags: 1 playing,
