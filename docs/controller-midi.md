@@ -45,8 +45,9 @@ scale's triad while SCALE is on.
 | Lower row, as printed | play start, stop (the pause symbol), overdub, one bar back, one bar forward, fine step back, fine step forward, undo |
 | Upper row | play, Q-Link rows/columns, record, metronome, loop, stop all clips, tap tempo, redo |
 
-In clips mode < and > move the clip matrix frame one track sideways, and one scene
-up or down while GLOBE is held; otherwise they select the previous or next track.
+In clips mode < and > move the clip matrix frame one scene up or down, and one
+track sideways while GLOBE is held; otherwise they select the previous or next
+track.
 
 In scenes mode each pad launches a scene in the scene's own colour, from the
 left pad of the upper row, then the lower row; < and > move by one scene.

@@ -541,7 +541,7 @@ local function moveRow(down)
 end
 
 -- < and > pick tracks. In clips mode they move the frame on the clip matrix
--- instead: sideways, or up and down while GLOBE is held.
+-- instead: up and down, or sideways while GLOBE is held.
 local function moveScenes(forward)
     local wanted = math.max(sceneFirst + (forward and 1 or -1), 0);
     local ok, err = pcall(function() aperture().MoveToRow(wanted); end);
@@ -555,13 +555,13 @@ local function arrow(forward)
     if padMode == modeScenes then return moveScenes(forward); end
     if padMode ~= modeClips then return selectTrack(forward); end
     local ok, err = pcall(function()
-        if globeHeld then
+        if not globeHeld then
             moveRow(forward);
         else
             mpc.clipMatrixAperture[forward and "MoveRight" or "MoveLeft"](1);
         end
     end);
-    log("clip frame " .. (globeHeld and "row" or "column") .. (forward and " +1" or " -1")
+    log("clip frame " .. (globeHeld and "column" or "row") .. (forward and " +1" or " -1")
         .. ", offset " .. followRow .. (ok and "" or " failed: " .. tostring(err)));
 end
 

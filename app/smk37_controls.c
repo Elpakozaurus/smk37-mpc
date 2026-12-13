@@ -304,7 +304,8 @@ static void control_pad(unsigned at, int down)
         "BAR FWD", "STEP BACK", "STEP FWD", "UNDO", "PLAY", "Q-LINK ROW/COL", "REC", "METRONOME", "LOOP",
         "STOP CLIPS", "TAP TEMPO", "REDO"};
     send(0xb0U | CH_BUTTONS, CC_CONTROL + at, down ? 127 : 0);
-    if (!down) return;
+    /* The MPC confirms these itself; a second label would only flicker under it. */
+    if (!down || mpc_active()) return;
     say(names[at]);
 }
 
@@ -364,6 +365,8 @@ static void pad_event(unsigned id, int velocity)
     repeat_velocity[id] = (uint8_t)velocity;
     note_on(CH_PADS, note, (unsigned)velocity);
     static const char *const banks[BANKS] = {" A", " B", " C", " D"};
+    /* In the other SEQ modes the MPC names what the pad did. */
+    if (mpc_active() && mpc_state()->pad_mode != MPC_MODE_PADS) return;
     say_number("PAD ", (int)((note - PAD_NOTE) % PADS) + 1, banks[((note - PAD_NOTE) / PADS) % BANKS]);
 }
 
@@ -426,9 +429,9 @@ static void button(unsigned id, int down)
             if (mpc_active() && mpc_state()->pad_mode == MPC_MODE_CLIPS) {
                 /* They move the clip matrix frame: see the MPC profile. */
                 if (buttons_down & BIT_OF(SMK37_GLOBE))
-                    say(id == SMK37_PREV ? "CLIPS UP" : "CLIPS DOWN");
-                else
                     say(id == SMK37_PREV ? "CLIPS LEFT" : "CLIPS RIGHT");
+                else
+                    say(id == SMK37_PREV ? "CLIPS UP" : "CLIPS DOWN");
             } else if (mpc_active() && mpc_state()->pad_mode == MPC_MODE_SCENES) {
                 say(id == SMK37_PREV ? "SCENES BACK" : "SCENES ON");
             } else {
