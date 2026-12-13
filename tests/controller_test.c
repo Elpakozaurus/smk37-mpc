@@ -111,6 +111,7 @@ int main(int argc, char **argv)
     groove_screen_init();
     run(100);
     nothing();
+    frame(dir, "boot");
     assert(lamps == 1U << SMK37_BT);
 
     /* Keys: note 48 is the lowest; a release matches its press after OCT. */

@@ -56,17 +56,19 @@ static const struct { char letter; uint8_t shape[5]; } lower[] = {
 /* Everything on the screen; a changed part repaints its rows. */
 struct model {
     char header[24], flags[24], chord[CHORD_NAME_SIZE], notes[40], status[24];
-    uint8_t mpc;
+    uint8_t mpc, splash;
 };
 static struct model shown;
 static struct mpc_view remote;
 
 /* The screen is drawn in bands of 16 rows, one DMA transfer each. */
-enum { ROWS = 16, BANDS = FM1_SCREEN_HEIGHT / ROWS, CHORD_HOLD_MS = 1500, SETTLE_MS = 150 };
+enum { ROWS = 16, BANDS = FM1_SCREEN_HEIGHT / ROWS, CHORD_HOLD_MS = 1500, SETTLE_MS = 150,
+       SPLASH_MS = 2500 };
 static uint16_t pixels[FM1_SCREEN_WIDTH * ROWS];
 static unsigned dirty, top, small_letters;
 static unsigned seen_presses, seen_count, seen_last;
-static uint32_t released_at, silent_at, status_at;
+static uint32_t released_at, silent_at, status_at, started_at;
+static unsigned splash_over;
 
 static void mark(unsigned y, unsigned h)
 {
@@ -153,14 +155,18 @@ static void draw_local(void)
     text(128, 10, shown.flags, 1, AMBER);
     fill(0, 28, 240, 1, PANEL);
     if (shown.chord[0]) music(62, shown.chord, 8, TEXT);
-    else if (!shown.notes[0]) { /* nothing played: the title */
-        music(58, "SMK-37", 6, TEXT);
-        music(116, "for MPC", 4, ACCENT);
-        music(160, "by Elpako", 2, DIM);
-    }
+    else if (!shown.notes[0]) big(78, "SMK37", 5, DIM);
     music(150, shown.notes, 2, ACCENT);
     fill(0, 196, 240, 44, PANEL);
     big(210, shown.status, 2, TEXT);
+}
+
+/* The title, for a moment after power on or until something is touched. */
+static void draw_splash(void)
+{
+    music(58, "SMK-37", 6, TEXT);
+    music(116, "for MPC", 4, ACCENT);
+    music(170, "by Elpako", 2, DIM);
 }
 
 static void draw_mpc(void)
@@ -218,7 +224,8 @@ static void paint(void)
         if (!(dirty & (1U << band))) continue;
         top = band * ROWS;
         fill(0, top, 240, ROWS, BACK);
-        if (shown.mpc) draw_mpc();
+        if (shown.splash) draw_splash();
+        else if (shown.mpc) draw_mpc();
         else draw_local();
         if (fm1_screen_submit(0, top, 240, ROWS, pixels, FM1_SCREEN_WIDTH * ROWS)) return;
         dirty &= ~(1U << band);
@@ -318,7 +325,10 @@ static void refresh(uint32_t now)
     describe_header(&m);
     describe_chord(&m, now);
     describe_last(&m, now);
-    if (m.mpc != shown.mpc) {
+    if (!started_at) started_at = now | 1U;
+    if (now - started_at >= SPLASH_MS || m.chord[0] || m.notes[0] || m.status[0]) splash_over = 1;
+    m.splash = !splash_over;
+    if (m.mpc != shown.mpc || m.splash != shown.splash) {
         dirty = (1U << BANDS) - 1U;
     } else if (m.mpc) {
         const struct mpc_view *v = mpc_state();
@@ -376,7 +386,7 @@ void groove_screen_init(void)
     memset(&shown, 0, sizeof shown);
     memset(&remote, 0, sizeof remote);
     seen_presses = seen_count = seen_last = 0;
-    released_at = silent_at = status_at = 0;
+    released_at = silent_at = status_at = started_at = splash_over = 0;
     fm1_controls_init();
     for (unsigned key = 0; key < 41; ++key) fm1_led_set(key, 0);
     fm1_screen_init();
