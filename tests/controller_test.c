@@ -206,6 +206,12 @@ int main(int argc, char **argv)
         let(SMK37_GLOBE);
         smk37_control_event(SMK37_BUTTON, roles[i].button, 0); expect(0xbf, roles[i].globe, 0);
     }
+    /* SEQ from the control page only returns; the next press changes mode. */
+    tap(SMK37_PLAY); nothing();
+    smk37_control_event(SMK37_BUTTON, SMK37_SEQ, 1); nothing(); assert(!smk37_pad_transport());
+    smk37_control_event(SMK37_BUTTON, SMK37_SEQ, 0); sent_count = 0;
+    smk37_control_event(SMK37_BUTTON, SMK37_SEQ, 1); expect(0xbf, 35, 127);
+    smk37_control_event(SMK37_BUTTON, SMK37_SEQ, 0); expect(0xbf, 35, 0);
     hold(SMK37_GLOBE); key(16, 90); expect(0xbf, 60, 127); key(16, 0);
     key(23, 90); expect(0xbf, 67, 127); key(23, 0); nothing(); let(SMK37_GLOBE);
     tap(SMK37_BT); assert(bluetooth == 0 && !strcmp(status(), "BLUETOOTH OFF"));

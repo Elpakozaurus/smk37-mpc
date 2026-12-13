@@ -21,7 +21,7 @@ numbered from 1. Button names are the ones printed on the SMK-37 Pro.
 | PATCH | pads to the control page and back | |
 | PARA | help screen: the eight knobs, where they stand and what they turn | |
 | FX | MPC undo | + GLOBE: redo |
-| SEQ | MPC pad mode: pads, clips, scenes, mute, solo, rec arm, clip stop; leaves the control page | |
+| SEQ | MPC pad mode: pads, clips, scenes, mute, solo, rec arm, clip stop; from the control page it only returns to the current mode | |
 | SEQ PLAY | MPC play / stop | + GLOBE: play from the start |
 | SEQ REC | MPC record | + GLOBE: overdub |
 

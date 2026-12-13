@@ -431,6 +431,12 @@ static void button(unsigned id, int down)
         transport_button(id, down);
         return;
     }
+    /* Coming back from the control page shows the mode left behind: only the
+     * next press moves on to another one. */
+    if (id == SMK37_SEQ && down && control_page) {
+        control_page = 0;
+        return;
+    }
     send(0xb0U | CH_BUTTONS, CC_BUTTON + id, down ? 127 : 0);
     const uint32_t banks = BIT_OF(SMK37_KNOB_BANK) | BIT_OF(SMK37_FADER_BANK);
     if (down) {
@@ -464,10 +470,6 @@ static void button(unsigned id, int down)
             } else {
                 say(id == SMK37_PREV ? "PREV TRACK" : "NEXT TRACK");
             }
-        } else if (id == SMK37_SEQ) {
-            /* It picks what the pads do, so it leaves the control page. The
-             * mode's name is the MPC's to show. */
-            control_page = 0;
         }
         return;
     }
