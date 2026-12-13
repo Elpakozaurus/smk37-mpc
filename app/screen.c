@@ -237,7 +237,7 @@ static void describe_header(struct model *m)
 {
     int octave = smk37_octave();
     static const char banks[] = "ABCD";
-    static const char *const modes[MPC_MODES] = {"PADS ", "CLIPS", "MUTE", "ARM"};
+    static const char *const modes[MPC_MODES] = {"PADS ", "CLIPS", "MUTE", "ARM", "SOLO", "STOP"};
     char bank[2] = {banks[smk37_pad_bank() & 3U], 0};
     unsigned mode = m->mpc ? mpc_state()->pad_mode : MPC_MODE_PADS, on = smk37_button_leds();
     append(m->header, sizeof m->header, "OCT ");

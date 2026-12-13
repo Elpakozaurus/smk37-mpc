@@ -19,7 +19,7 @@ numbered from 1. Button names are the ones printed on the SMK-37 Pro.
 | GLOBE | | + key: channel, scale root, reset |
 | BT | Bluetooth on/off | |
 | PLAY, STOP, REC | MPC transport | |
-| SEQ | MPC pad mode: pads, clips, mute, rec arm | |
+| SEQ | MPC pad mode: pads, clips, mute, solo, rec arm, clip stop | |
 | SEQ PLAY | play from the start | |
 | SEQ REC | overdub | |
 
@@ -76,6 +76,7 @@ the second knob bank the upper two. Clips mode shows two scenes of eight tracks,
 the upper pad row being the upper scene. Note repeat and the arpeggiator take the MPC's Time
 Correct value while SYNC is on (it is after power on), and the RATE keys do
 nothing then. With SYNC off the step and the tempo are the keyboard's own. Faders set the volume of tracks 1-8; a fader acts
-once it reaches the current level. Pads are MPC pads A-D, or clips, mute and
-rec arm for the first 16 (SEQ). The transport buttons, track arrows and control
+once it reaches the current level. Pads are MPC pads A-D, or clips, or one of
+mute (yellow, pale when muted), solo (blue), rec arm (red) and clip stop
+(green) for the first 16 tracks (SEQ). The transport buttons, track arrows and control
 page do what their names say.

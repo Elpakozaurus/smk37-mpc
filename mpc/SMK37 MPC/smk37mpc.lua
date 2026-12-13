@@ -25,8 +25,10 @@ local ctPlayStart, ctStop, ctOverdub, ctBack, ctForward, ctLeft, ctRight, ctUndo
 local ctPlay, ctLayout, ctRec, ctMetronome, ctLoop, ctStopClips, ctTap, ctRedo = 48, 49, 50, 51, 52, 53, 54, 55;
 local ccEncoder, encoders, ccFader = 70, 16, 20;
 local padNote, padCount = 36, 64;
-local modePads, modeClips, modeMute, modeArm = 0, 1, 2, 3;
-local modeNames = { [0] = "MPC Pads", [1] = "Clips", [2] = "Track Mute", [3] = "Rec Arm" };
+local modePads, modeClips, modeMute, modeArm, modeSolo, modeStop = 0, 1, 2, 3, 4, 5;
+-- The order SEQ goes through them.
+local modeOrder = { modePads, modeClips, modeMute, modeSolo, modeArm, modeStop };
+local modeNames = { [0] = "MPC Pads", [1] = "Clips", [2] = "Track Mute", [3] = "Rec Arm", [4] = "Track Solo", [5] = "Clip Stop" };
 local stateStopped = 2;          -- clipProperties State: below this the slot is empty
 
 local ticks = 0;
@@ -237,16 +239,29 @@ local function clipColour(pad)
     end);
 end
 
+-- As on the Launchpad: one colour per mode, pale where it is off. A muted track
+-- is the pale one in mute mode.
 local function trackColour(index)
     if index >= trackCount() then return "\0\0\0"; end
+    if padMode == modeStop then return rgb(0x00FF00, 1); end
     return read("\0\0\0", function()
         local t = mpc.tracks.normalTracks[index];
-        if padMode == modeMute then
-            return rgb(t.Colour.value, t.Mute.value and 8 or 1);
-        end
-        if t.RecArm.value then return rgb(0xFF0000, 1); end
-        return rgb(t.Colour.value, 4);
+        if padMode == modeMute then return rgb(0xFFC000, t.Mute.value and 10 or 1); end
+        if padMode == modeSolo then return rgb(0x0050FF, t.Solo.value and 1 or 8); end
+        return rgb(0xFF0000, t.RecArm.value and 1 or 10);
     end);
+end
+
+local function stopTrack(index)
+    local ok, err = pcall(function() mpc.clipMatrix.StopClipsOnTrack(index); end);
+    if not ok then
+        -- Fall back to the script's own window, which reaches the tracks it covers.
+        ok, err = pcall(function()
+            local a = aperture();
+            a.StopClipsOnTrack(index - a.ToGlobalColumn(0));
+        end);
+    end
+    if not ok then log("stop clips failed: " .. tostring(err)); end
 end
 
 -- One message per tick: a bank of MPC pads in turn, or the 16 pads of the other modes.
@@ -306,10 +321,14 @@ local function setPadMode(mode)
 end
 
 local function cyclePadMode(step)
-    local mode = padMode;
+    local at, mode = 1, nil;
+    for i, m in ipairs(modeOrder) do
+        if m == padMode then at = i; end
+    end
     repeat
-        mode = (mode + step) % 4;
-    until mode ~= modeClips or clipsAvailable();
+        at = (at - 1 + step) % #modeOrder + 1;
+        mode = modeOrder[at];
+    until (mode ~= modeClips and mode ~= modeStop) or clipsAvailable();
     setPadMode(mode);
     pcall(function() mpc.ui.ShowTUIFeedback("SMK37 pads: " .. modeNames[mode]); end);
 end
@@ -323,10 +342,13 @@ local function hitPad(note)
             aperture().TriggerClip(column, scene);
         end);
     elseif row < trackCount() then
+        if padMode == modeStop then return stopTrack(row); end
         pcall(function()
             local t = mpc.tracks.normalTracks[row];
             if padMode == modeMute then
                 t.Mute.value = not t.Mute.value;
+            elseif padMode == modeSolo then
+                t.Solo.value = not t.Solo.value;
             else
                 t.RecArm.value = not t.RecArm.value;
             end

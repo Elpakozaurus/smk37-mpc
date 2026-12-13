@@ -302,12 +302,8 @@ static void store_chord(void)
 static void control_pad(unsigned at, int down)
 {
     static const char *const names[SMK37_TRANSPORTS] = {"PLAY START", "STOP", "OVERDUB", "BAR BACK",
-        "BAR FWD", "STEP BACK", "STEP FWD", "UNDO", "PLAY", "STOP ALL", "REC", "METRONOME", "LOOP",
+        "BAR FWD", "STEP BACK", "STEP FWD", "UNDO", "PLAY", "Q-LINK ROW/COL", "REC", "METRONOME", "LOOP",
         "STOP CLIPS", "TAP TEMPO", "REDO"};
-    if (down && at == SMK37_T_STOP_ALL) { /* two presses of the MPC's STOP */
-        send(0xb0U | CH_BUTTONS, CC_CONTROL + at, 127);
-        send(0xb0U | CH_BUTTONS, CC_CONTROL + at, 0);
-    }
     send(0xb0U | CH_BUTTONS, CC_CONTROL + at, down ? 127 : 0);
     if (!down) return;
     say(names[at]);
@@ -411,7 +407,15 @@ static void button(unsigned id, int down)
             (void)fm1_bluetooth_configure(bt_on ? FM1_BT_MIDI | FM1_BT_AUDIO : 0);
             say(bt_on ? "BLUETOOTH ON" : "BLUETOOTH OFF");
         } else if (id == SMK37_PREV || id == SMK37_NEXT) {
-            say(id == SMK37_PREV ? "PREV TRACK" : "NEXT TRACK");
+            if (mpc_active() && mpc_state()->pad_mode == MPC_MODE_CLIPS) {
+                /* They move the clip matrix frame: see the MPC profile. */
+                if (buttons_down & BIT_OF(SMK37_GLOBE))
+                    say(id == SMK37_PREV ? "CLIPS UP" : "CLIPS DOWN");
+                else
+                    say(id == SMK37_PREV ? "CLIPS LEFT" : "CLIPS RIGHT");
+            } else {
+                say(id == SMK37_PREV ? "PREV TRACK" : "NEXT TRACK");
+            }
         } else if (id >= SMK37_PLAY && id < SMK37_BUTTONS) {
             static const char *const names[6] = {"PLAY", "STOP", "REC", "PAD MODE", "PLAY START", "OVERDUB"};
             say(names[id - SMK37_PLAY]);
