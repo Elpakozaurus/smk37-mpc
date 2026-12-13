@@ -34,7 +34,6 @@ local qlinkSlot = nil;           -- Q-Link shown on the keyboard
 local qlinkSeen = {};            -- [index] = last "name \0 value"
 local settle = SETTLE_TICKS;
 local qlinkColumns, qlinkToggled = false, nil;
-local loggedMoved = nil;
 local boundQLinks = {};
 local padMode = modePads;
 local padBankNext = 0;           -- bank whose colours are read next
@@ -121,7 +120,7 @@ end
 -- changes at once, so those changes only update the reference values.
 local function paramData()
     local count = read(0, function() return mpc.controlSurface.qlinks.GetNumQLinks(); end);
-    local changes, last, moved = 0, nil, {};
+    local changes, last = 0, nil;
     for index = 0, count - 1 do
         local qlink = boundQLinks[index] or read(nil, function() return mpc.controlSurface.qlinks[index]; end);
         if qlink then
@@ -131,16 +130,10 @@ local function paramData()
                 -- The playhead moves by itself during playback.
                 if qlinkSeen[index] ~= nil and now:upper():sub(1, 9) ~= "PLAYHEAD\0" then
                     changes, last = changes + 1, index;
-                    moved[#moved + 1] = index .. " " .. (now:match("^[^%z]*") or "");
                 end
                 qlinkSeen[index] = now;
             end
         end
-    end
-    -- Which Q-Links a knob really turns, for the log.
-    if settle == 0 and changes >= 1 and changes <= 4 then
-        local line = table.concat(moved, ", ");
-        if line ~= loggedMoved then loggedMoved = line; log("Q-Link moved: " .. line); end
     end
     -- Several at once means a project or page change, not a turned knob.
     if settle == 0 and changes == 1 then qlinkSlot = last; end
@@ -338,12 +331,14 @@ end
 
 --------------------------------------- KNOBS AND FADERS --------------------------------------
 
--- The MPC lays Q-Links 1-4 along the bottom row on some screens and up the left
--- column on others, and does not tell scripts which. A pad switches between the two:
--- in columns, knobs 1-4 are the bottom Q-Link of each column, 5-8 the one above.
+-- Q-Links are numbered along the rows from the bottom left on every screen, but the
+-- MPC's own four knobs take a row on some screens and a column on others, and it
+-- does not tell scripts which. A pad switches: in rows, knobs 1-4 are the bottom
+-- row and 5-8 the row above; in columns, knobs 1-4 go down the left column and
+-- 5-8 down the next one.
 local function qlinkForKnob(knob)
-    if qlinkColumns then return (knob % 4) * 4 + knob // 4; end
-    return knob; -- knobs 1-4 are the bottom Q-Link row, and up
+    if qlinkColumns then return (3 - knob % 4) * 4 + knob // 4; end
+    return knob;
 end
 
 local function mapKnobs(add)
