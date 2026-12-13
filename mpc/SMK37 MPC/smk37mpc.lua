@@ -21,7 +21,7 @@ local ccPrev, ccNext, ccPlay, ccStop, ccRec = 22, 23, 32, 33, 34;
 local ccPadMode, ccPlayStart, ccOverdub = 35, 36, 37;
 -- Pads of the keyboard's control page: lower row, then upper row.
 local ctPlayStart, ctStop, ctOverdub, ctBack, ctForward, ctLeft, ctRight, ctUndo = 40, 41, 42, 43, 44, 45, 46, 47;
-local ctPlay, ctStopAll, ctRec, ctMetronome, ctLoop, ctStopClips, ctTap, ctRedo = 48, 49, 50, 51, 52, 53, 54, 55;
+local ctPlay, ctLayout, ctRec, ctMetronome, ctLoop, ctStopClips, ctTap, ctRedo = 48, 49, 50, 51, 52, 53, 54, 55;
 local ccEncoder, encoders, ccFader = 70, 16, 20;
 local padNote, padCount = 36, 64;
 local modePads, modeClips, modeMute, modeArm = 0, 1, 2, 3;
@@ -33,6 +33,7 @@ local sent = {};                 -- [type] = last data sent
 local qlinkSlot = nil;           -- Q-Link shown on the keyboard
 local qlinkSeen = {};            -- [index] = last "name \0 value"
 local settle = SETTLE_TICKS;
+local qlinkColumns, qlinkToggled = false, nil;
 local boundQLinks = {};
 local padMode = modePads;
 local padBankNext = 0;           -- bank whose colours are read next
@@ -330,14 +331,32 @@ end
 
 --------------------------------------- KNOBS AND FADERS --------------------------------------
 
+-- The MPC lays Q-Links 1-4 along the bottom row on some screens and up the left
+-- column on others, and does not tell scripts which. A pad switches between the two:
+-- in columns, knobs 1-4 are the bottom Q-Link of each column, 5-8 the one above.
+local function qlinkForKnob(knob)
+    if qlinkColumns then return (knob % 4) * 4 + knob // 4; end
+    return knob; -- knobs 1-4 are the bottom Q-Link row, and up
+end
+
 local function mapKnobs(add)
     for knob = 0, encoders - 1 do
         pcall(smk37mpc.mappings.controlSurface.qlinks.RemoveInfiniteCCToQLink, chKeys, ccEncoder + knob);
         if add then
             pcall(smk37mpc.mappings.controlSurface.qlinks.AddInfiniteCCToQLink,
-                  chKeys, ccEncoder + knob, knob); -- knobs 1-4 are the bottom Q-Link row, and up
+                  chKeys, ccEncoder + knob, qlinkForKnob(knob));
         end
     end
+end
+
+-- The keyboard sends this pad twice on one press.
+local function toggleQlinkLayout()
+    local now = smk37mpc.timer.Now();
+    if qlinkToggled and now - qlinkToggled < 300 then return; end
+    qlinkToggled = now;
+    qlinkColumns = not qlinkColumns;
+    mapKnobs(true);
+    pcall(function() mpc.ui.ShowTUIFeedback("SMK37 Q-Links: " .. (qlinkColumns and "columns" or "rows")); end);
 end
 
 -- A fader takes over a track's volume once it has reached or crossed it, so
@@ -388,6 +407,7 @@ local actions = {
     [ctOverdub] = function() mpc.sequencer.Overdub(); end,
     [ctPlay] = function() mpc.sequencer.Play(); end,
     [ctRec] = function() mpc.sequencer.Record(); end,
+    [ctLayout] = toggleQlinkLayout,
     [ctBack] = function() mpc.sequencer.BarBack(); end,
     [ctForward] = function() mpc.sequencer.BarForward(); end,
     -- The fine step of the locate window (by the TC value).
@@ -403,14 +423,6 @@ local actions = {
 
 local function mapButtons(add)
     local script = smk37mpc.mappings.script;
-    -- STOP ALL is the MPC's own STOP button; the keyboard presses it twice.
-    local surface = smk37mpc.mappings.controlSurface;
-    pcall(surface.RemoveCCToControl, chButtons, ctStopAll);
-    if add then
-        local ok, err = pcall(surface.AddCCToControl, chButtons, ctStopAll, "Stop");
-        local known, mapped = pcall(surface.IsControlMapped, "Stop");
-        log("STOP button mapped: " .. tostring(ok and known and mapped) .. (ok and "" or " " .. tostring(err)));
-    end
     for cc in pairs(actions) do
         if add then
             pcall(script.AddCCToScript, chButtons, cc);

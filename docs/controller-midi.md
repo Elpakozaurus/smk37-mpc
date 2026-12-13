@@ -40,7 +40,7 @@ scale's triad while SCALE is on.
 | Pads | Left to right |
 | --- | --- |
 | Lower row, as printed | play start, stop (the pause symbol), overdub, one bar back, one bar forward, fine step back, fine step forward, undo |
-| Upper row | play, stop all (two presses of the MPC's STOP), record, metronome, loop, stop all clips, tap tempo, redo |
+| Upper row | play, Q-Link rows/columns, record, metronome, loop, stop all clips, tap tempo, redo |
 
 Pads are numbered from the lower left, as on the MPC. GLOBE + pad 1 toggles full
 level and GLOBE + pad 2 toggles 16 levels, on any pad page.
@@ -66,7 +66,8 @@ are ignored; the MPC screen uses SysEx (mpc-protocol.md).
 
 ## With the MPC profile (mpc/SMK37 MPC)
 
-Encoders 1-4 are the bottom Q-Link row, 5-8 the row above;
+Encoders 1-4 are the bottom Q-Link row, 5-8 the row above (or, after the
+rows/columns pad, the bottom and second Q-Link of each column);
 the second knob bank the upper two. Clips mode shows two scenes of eight tracks,
 the upper pad row being the upper scene. Note repeat and the arpeggiator take the MPC's Time
 Correct value; the RATE keys override it until Time Correct changes. Faders set the volume of tracks 1-8; a fader acts
