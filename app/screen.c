@@ -286,13 +286,12 @@ static void draw_mpc(void)
 
 static void paint(void)
 {
-    static unsigned next;
     uint32_t started = fm1_millis();
-    for (unsigned visited = 0; visited < BANDS && dirty; ++visited) {
-        if (fm1_screen_pending()) return;
-        unsigned band = next;
-        next = (next + 1U) % BANDS;
+    for (unsigned band = 0; band < BANDS && dirty; ++band) {
         if (!(dirty & (1U << band))) continue;
+        /* A band takes less than the budget to send: wait for it. */
+        while (fm1_screen_pending())
+            if (fm1_millis() - started >= 4U) return;
         top = band * ROWS;
         fill(0, top, 240, ROWS, BACK);
         if (shown.help) draw_help();
@@ -501,7 +500,10 @@ void groove_screen_control(void)
     struct fm1_controls panel;
     fm1_controls_read(&panel);
     smk37_controls_run(fm1_millis());
-    refresh(fm1_millis());
+    /* One picture at a time: with new notes taken in halfway, the screen would
+     * show the top of one chord over the bottom of another. */
+    if (dirty) (void)mpc_poll(fm1_millis());
+    else refresh(fm1_millis());
     lights();
     paint();
 }

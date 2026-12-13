@@ -26,11 +26,18 @@ void fm1_led_set(unsigned key, int on) { assert(key < 41); leds[key] = (unsigned
 void fm1_screen_init(void) {}
 void smk37_led(unsigned id, unsigned on) { assert(id < 18); lamps = on ? lamps | (1U << id) : lamps & ~(1U << id); }
 int fm1_bluetooth_configure(unsigned features) { bluetooth = features; return 0; }
-int fm1_screen_pending(void) { return 0; }
+static unsigned slow, sending; /* a band in flight, in milliseconds */
+int fm1_screen_pending(void)
+{
+    if (!sending) return 0;
+    --sending; ++now;
+    return 1;
+}
 int fm1_screen_submit(unsigned x, unsigned y, unsigned w, unsigned h, uint16_t *p, size_t n)
 {
     assert(x == 0 && w == 240 && y + h <= 240 && n >= (size_t)w * h);
     memcpy(screen + y * 240, p, w * h * 2);
+    sending = slow;
     return 0;
 }
 static unsigned ports = 1U << FM1_MIDI_USB, ble_count;
@@ -192,6 +199,27 @@ int main(int argc, char **argv)
     smk37_control_event(SMK37_BUTTON, SMK37_REC, 0); expect(0xbf, 34, 0);
     tap(SMK37_BT); assert(bluetooth == 0 && !strcmp(status(), "BLUETOOTH OFF"));
     tap(SMK37_BT); assert(bluetooth == 3);
+
+    { /* A slow screen never mixes two chords: the first is finished first. */
+        static uint16_t first[240 * 240];
+        run(3000);
+        key(0, 80); key(4, 80); key(7, 80); run(400);
+        memcpy(first, screen, sizeof first);
+        key(0, 0); key(4, 0); key(7, 0); run(3000);
+        slow = 6;
+        key(0, 80); key(4, 80); key(7, 80); run(10);
+        key(0, 0); key(4, 0); key(7, 0);
+        key(2, 80); key(5, 80); key(9, 80);
+        unsigned whole = 0;
+        for (unsigned i = 0; i < 40; ++i) {
+            run(10);
+            whole |= !memcmp(screen + 29 * 240, first + 29 * 240, 167 * 240 * 2);
+        }
+        assert(whole);
+        slow = 0; sending = 0;
+        key(2, 0); key(5, 0); key(9, 0); run(3000);
+        sent_count = 0;
+    }
 
     /* A busy port delays messages without losing or reordering them. */
     busy = 1;
