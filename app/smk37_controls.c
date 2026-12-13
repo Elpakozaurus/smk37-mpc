@@ -11,7 +11,7 @@ enum { KEYS = 37, PADS = 16, BANKS = 4, OCTAVES = 3, QUEUE = 256, PORTS = 3, VOI
 /* PAD BANK walks the pages: A, control, B, C, D. */
 /* Zero based MIDI channels. */
 enum { CH_PADS = 9, CH_BUTTONS = 15 };
-enum { CC_MOD = 1, CC_FADER = 20, CC_BUTTON = 20, CC_CONTROL = 40, CC_SUSTAIN = 64,
+enum { CC_MOD = 1, CC_FADER = 20, CC_BUTTON = 20, CC_CONTROL = 40, CC_TRACK = 60, CC_SUSTAIN = 64,
        CC_ENCODER = 70, PAD_NOTE = 36, KEY_LOW = 48 };
 #define BIT_OF(x) (1UL << (x))
 
@@ -230,13 +230,17 @@ static void defaults(void)
     arp_reset(arp_note);
 }
 
-/* GLOBE held: the lower printed row (channels, scale root, reset). */
+/* GLOBE held: the lower printed row (channels, PRE 1-8 as tracks, scale root,
+ * reset). */
 static void globe_key(unsigned id)
 {
     if (id < 16) {
         smk37_controls_panic();
         key_channel = (uint8_t)id;
         say_number("CHANNEL ", (int)id + 1, "");
+    } else if (id >= 16 && id < 24) { /* track 1-8 of the MPC's current eight */
+        send(0xb0U | CH_BUTTONS, CC_TRACK + id - 16U, 127);
+        if (!mpc_active()) say_number("TRACK ", (int)id - 15, "");
     } else if (id >= 24 && id < 36) {
         scale_root = (uint8_t)(id - 24);
         say_pair("ROOT ", chord_note_name(scale_root));
@@ -378,6 +382,25 @@ static void toggle(uint8_t *flag, const char *name)
     say_pair(name, *flag ? " ON" : " OFF");
 }
 
+/* The pads of the control page, by their place on it. */
+enum { AT_PLAY_START = 0, AT_STOP = 1, AT_OVERDUB = 2, AT_UNDO = 7, AT_PLAY = 8, AT_REC = 10, AT_REDO = 15 };
+
+/* FX, SEQ PLAY and SEQ REC work as control pads; GLOBE gives the second one. */
+static void transport_button(unsigned id, int down)
+{
+    static uint8_t held[3]; /* what each sent, so GLOBE may be let go first */
+    unsigned which = id == SMK37_REC ? 0U : id == SMK37_SEQ_PLAY ? 1U : 2U;
+    if (down) {
+        unsigned globe = !!(buttons_down & BIT_OF(SMK37_GLOBE));
+        unsigned playing = mpc_active() && (mpc_state()->flags & MPC_PLAYING);
+        if (globe) buttons_used |= BIT_OF(SMK37_GLOBE);
+        if (id == SMK37_REC) held[which] = globe ? AT_REDO : AT_UNDO;
+        else if (id == SMK37_SEQ_PLAY) held[which] = globe ? AT_PLAY_START : playing ? AT_STOP : AT_PLAY;
+        else held[which] = globe ? AT_OVERDUB : AT_REC;
+    }
+    control_pad(held[which], down);
+}
+
 static void button(unsigned id, int down)
 {
     uint32_t bit = BIT_OF(id);
@@ -402,6 +425,10 @@ static void button(unsigned id, int down)
      * the control page. */
     if (id == SMK37_STOP) {
         if (down) help_page ^= 1;
+        return;
+    }
+    if (id == SMK37_REC || id == SMK37_SEQ_PLAY || id == SMK37_SEQ_REC) {
+        transport_button(id, down);
         return;
     }
     send(0xb0U | CH_BUTTONS, CC_BUTTON + id, down ? 127 : 0);
@@ -441,9 +468,6 @@ static void button(unsigned id, int down)
             /* It picks what the pads do, so it leaves the control page. The
              * mode's name is the MPC's to show. */
             control_page = 0;
-        } else if (id >= SMK37_REC && id < SMK37_BUTTONS) {
-            static const char *const names[4] = {"REC", "", "PLAY START", "OVERDUB"};
-            say(names[id - SMK37_REC]);
         }
         return;
     }

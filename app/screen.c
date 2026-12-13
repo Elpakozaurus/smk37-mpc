@@ -453,8 +453,8 @@ static void lights(void)
 {
     unsigned flags = shown.mpc ? remote.flags : 0, pads = smk37_pads_down();
     unsigned leds = smk37_button_leds();
-    if (flags & MPC_RECORDING) leds |= 1U << SMK37_REC;
-    if (flags & MPC_OVERDUB) leds |= 1U << SMK37_SEQ_REC;
+    if (flags & (MPC_RECORDING | MPC_OVERDUB)) leds |= 1U << SMK37_SEQ_REC;
+    if (flags & MPC_PLAYING) leds |= 1U << SMK37_SEQ_PLAY;
     for (unsigned i = 0; i < SMK37_BUTTONS; ++i) smk37_led(i, !!(leds & (1U << i)));
     for (unsigned i = 0; i < 16; ++i) fm1_led_set(14 + i, !!(pads & (1U << i)));
 }

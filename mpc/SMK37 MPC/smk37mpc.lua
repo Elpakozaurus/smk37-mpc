@@ -21,6 +21,7 @@ local chKeys, chPads, chButtons = 0, 9, 15;
 local ccPrev, ccNext, ccPlay, ccStop, ccRec = 22, 23, 32, 33, 34;
 local ccPadMode, ccPlayStart, ccOverdub = 35, 36, 37;
 local ccGlobe = 30;
+local ccTrack = 60;   -- GLOBE + PRE 1-8: 60..67
 -- Pads of the keyboard's control page: lower row, then upper row.
 local ctPlayStart, ctStop, ctOverdub, ctBack, ctForward, ctLeft, ctRight, ctUndo = 40, 41, 42, 43, 44, 45, 46, 47;
 local ctPlay, ctLayout, ctRec, ctMetronome, ctLoop, ctStopClips, ctTap, ctRedo = 48, 49, 50, 51, 52, 53, 54, 55;
@@ -574,6 +575,19 @@ local function tapTempo()
     end
 end
 
+-- One of the eight tracks around the current one.
+local function pickTrack(place)
+    local ok, err = pcall(function()
+        local index = mpc.tracks.currentTrack.Index.value // 8 * 8 + place;
+        if index < mpc.tracks.normalTracks.Count.value then
+            mpc.clipMatrix.SelectTrack(index);
+        else
+            notice(white, "TRACK " .. (index + 1), "EMPTY");
+        end
+    end);
+    if not ok then log("select track failed: " .. tostring(err)); end
+end
+
 local actions = {
     [ccPrev] = function() arrow(false); end,
     [ccNext] = function() arrow(true); end,
@@ -602,6 +616,9 @@ local actions = {
     [ctStopClips] = function() mpc.clipMatrix.StopAllClips(); notice(green, "STOP", "ALL CLIPS"); end,
     [ctRedo] = function() mpc.commandManager.Redo(); notice(white, "REDO"); end,
 };
+for place = 0, 7 do
+    actions[ccTrack + place] = function() pickTrack(place); end;
+end
 
 -- The MPC's own metronome control switches it on and off and leaves its
 -- play/record setting alone.

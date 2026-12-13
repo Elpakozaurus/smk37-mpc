@@ -16,14 +16,14 @@ numbered from 1. Button names are the ones printed on the SMK-37 Pro.
 | NOTE REPEAT | held pads retrigger at the arpeggiator rate | |
 | SCALE | keys snap to the scale | + key: root; + pad 1-8: scale |
 | CHORD | one key plays a chord | + keys: store that chord shape |
-| GLOBE | | + key: channel, scale root, reset |
+| GLOBE | | + key: channel, track, scale root, reset |
 | BT | Bluetooth on/off | |
 | PATCH | pads to the control page and back | |
 | PARA | help screen: the eight knobs, where they stand and what they turn | |
-| FX | MPC record | |
+| FX | MPC undo | + GLOBE: redo |
 | SEQ | MPC pad mode: pads, clips, scenes, mute, solo, rec arm, clip stop; leaves the control page | |
-| SEQ PLAY | play from the start | |
-| SEQ REC | overdub | |
+| SEQ PLAY | MPC play / stop | + GLOBE: play from the start |
+| SEQ REC | MPC record | + GLOBE: overdub |
 
 ARP held, upper printed row under the keys: UP, DOWN, INCL, EXCL, RAND, ORDER,
 REPEAT (1-4), OCT+ (1-4 octaves), LATCH, GATE+, GATE-, TAP, SWING+, SWING-,
@@ -32,7 +32,7 @@ incoming MIDI clock, or the MPC tempo while its screen is shown; it is on after
 power on.
 
 GLOBE held, lower printed row: CHN 1-16 (channel of keys, wheels and pedal), SC
-C-B (scale root), RESET. PRE 1-8 do nothing.
+C-B (scale root), RESET. PRE 1-8 select a track of the MPC's current eight.
 
 Scales: major, minor, harmonic minor, dorian, mixolydian, major pentatonic,
 minor pentatonic, blues. With no stored shape CHORD plays a major triad, or the
@@ -68,12 +68,13 @@ level and GLOBE + pad 2 toggles 16 levels, on any pad page.
 | Faders | CC 20-27 | 1 |
 | Pads | notes from 36, 16 per bank A-D; polyphonic aftertouch | 10 |
 | Buttons | CC 20 + button number, 127 down and 0 up | 16 |
-| Control page pads | CC 40-55, 127 down and 0 up | 16 |
+| Control page pads, FX, SEQ PLAY, SEQ REC | CC 40-55, 127 down and 0 up | 16 |
+| GLOBE + PRE 1-8 | CC 60-67, 127 | 16 |
 
 Button numbers, the panel read left to right: 0 KNOB BANK, 1 FADER BANK, 2 <,
 3 >, 4 OCT-, 5 OCT+, 6 ARP, 7 NOTE REPEAT, 8 SCALE, 9 CHORD, 10 GLOBE, 11 BT,
 12 PLAY, 13 STOP, 14 REC, 15 SEQ, 16 SEQ PLAY, 17 SEQ REC. PATCH (12) sends
-nothing; PARA and FX are 13 and 14.
+nothing, nor does PARA (13); FX, SEQ PLAY and SEQ REC send the control page CCs.
 
 Faders and wheels send nothing until first moved after power on. Incoming notes
 are ignored; the MPC screen uses SysEx (mpc-protocol.md).

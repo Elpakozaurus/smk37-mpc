@@ -195,8 +195,19 @@ int main(int argc, char **argv)
     smk37_control_event(SMK37_PEDAL, 0, 127); expect(0xb0, 64, 127);
     smk37_control_event(SMK37_PEDAL, 0, 100); nothing();
     smk37_control_event(SMK37_PEDAL, 0, 0); expect(0xb0, 64, 0);
-    smk37_control_event(SMK37_BUTTON, SMK37_REC, 1); expect(0xbf, 34, 127);
-    smk37_control_event(SMK37_BUTTON, SMK37_REC, 0); expect(0xbf, 34, 0);
+    /* FX undo, SEQ PLAY play/stop, SEQ REC record; GLOBE gives the second. */
+    static const struct { unsigned button, plain, globe; } roles[] = {
+        {SMK37_REC, 47, 55}, {SMK37_SEQ_PLAY, 48, 40}, {SMK37_SEQ_REC, 50, 42}};
+    for (unsigned i = 0; i < 3; ++i) {
+        smk37_control_event(SMK37_BUTTON, roles[i].button, 1); expect(0xbf, roles[i].plain, 127);
+        smk37_control_event(SMK37_BUTTON, roles[i].button, 0); expect(0xbf, roles[i].plain, 0);
+        hold(SMK37_GLOBE);
+        smk37_control_event(SMK37_BUTTON, roles[i].button, 1); expect(0xbf, roles[i].globe, 127);
+        let(SMK37_GLOBE);
+        smk37_control_event(SMK37_BUTTON, roles[i].button, 0); expect(0xbf, roles[i].globe, 0);
+    }
+    hold(SMK37_GLOBE); key(16, 90); expect(0xbf, 60, 127); key(16, 0);
+    key(23, 90); expect(0xbf, 67, 127); key(23, 0); nothing(); let(SMK37_GLOBE);
     tap(SMK37_BT); assert(bluetooth == 0 && !strcmp(status(), "BLUETOOTH OFF"));
     tap(SMK37_BT); assert(bluetooth == 3);
 
@@ -339,7 +350,7 @@ int main(int argc, char **argv)
     run(100);
     assert(smk37_pad_color(PAD(0), 0) == 0x3f2001 && smk37_pad_color(PAD(1), 0) == 0);
     assert(smk37_pad_color(PAD(0), 1) == 0x303030 && mpc_state()->pad_mode == MPC_MODE_CLIPS);
-    assert(!(lamps & (1U << SMK37_PLAY)) && (lamps & (1U << SMK37_REC)));
+    assert(!(lamps & (1U << SMK37_PLAY)) && (lamps & (1U << SMK37_SEQ_REC)));
     frame(dir, "mpc-chord");
     key(9, 0); key(12, 0); key(16, 0); key(19, 0);
     run(2100);
