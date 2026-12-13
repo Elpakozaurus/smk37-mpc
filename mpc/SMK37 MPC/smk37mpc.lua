@@ -13,7 +13,7 @@ local REFRESH_TICKS = 60;        -- repeat everything every 3 s in case a frame 
 local MODE_TICKS = 10;            -- quiet time after SEQ before the pads change
 local SETTLE_TICKS = 6;          -- ignore Q-Link changes caused by switching tracks
 
-local PING, TRACK, PARAM, MIXER, TRANSPORT, PADS, NOTICE, BYE = 0, 1, 2, 3, 4, 5, 6, 127;
+local PING, TRACK, PARAM, MIXER, TRANSPORT, PADS, NOTICE, KNOB, BYE = 0, 1, 2, 3, 4, 5, 6, 7, 127;
 
 -- What the keyboard sends (channels counted from 0).
 local chKeys, chPads, chButtons = 0, 9, 15;
@@ -46,6 +46,8 @@ local padBankNext = 0;           -- bank whose colours are read next
 local sentPads = {};             -- [bank] = last colour data
 local watched = {};              -- track, loop and metronome as last seen
 local sceneFirst = 0;            -- top scene of the scenes window
+local knobSent, knobNext = {}, 0;   -- what the keyboard's knob help was last told
+local knobLogged = false;
 local windowShape;               -- mode the clip window is set up for, nil: closed
 local wantedMode, wantedTick;    -- pad mode SEQ picked, not applied yet
 local faderLast = {};            -- [track] = last position, for soft takeover
@@ -676,6 +678,43 @@ end
 function smk37mpc.HandleMIDINoteOff(channel, note, velocity)
 end
 
+-- Name and position of the Q-Link under each of the 16 knobs, for the keyboard's
+-- help screen. Only what changed, two knobs a tick.
+local function knobData(knob)
+    local index = qlinkForKnob(knob);
+    local qlink = read(nil, function() return mpc.controlSurface.qlinks[index]; end);
+    local name, position = "", 0;
+    if qlink then
+        name = ascii(read("", function() return qlink.TargetName.value; end), 20);
+        position = read(0, function()
+            local p = qlink.GetPosition;
+            if type(p) == "function" then return p(); end
+            if type(p) == "number" then return p; end
+            return p.value;
+        end);
+    end
+    if knob == 0 and name ~= "" and not knobLogged then
+        knobLogged = true;
+        log("knob 1: " .. name .. " at " .. tostring(position));
+    end
+    return string.char(knob, seven(position), name ~= "" and 1 or 0) .. name;
+end
+
+local function updateKnobs()
+    local count = 0;
+    for _ = 1, encoders do
+        local knob = knobNext;
+        knobNext = (knob + 1) % encoders;
+        local data = knobData(knob);
+        if knobSent[knob] ~= data then
+            knobSent[knob] = data;
+            send(KNOB, data);
+            count = count + 1;
+            if count == 2 then break; end
+        end
+    end
+end
+
 function smk37mpc.HandleTimer()
     ticks = ticks + 1;
     local force = ticks % REFRESH_TICKS == 0;
@@ -687,6 +726,8 @@ function smk37mpc.HandleTimer()
     if ticks % PING_TICKS == 0 then send(PING); end
     watch();
     applyPadMode();
+    if force then knobSent = {}; end
+    updateKnobs();
     if settle > 0 then settle = settle - 1; end
 end
 
@@ -694,6 +735,7 @@ function smk37mpc.OnLoad()
     ticks, sent, qlinkSlot, qlinkSeen, boundQLinks = 0, {}, nil, {}, {};
     settle = SETTLE_TICKS;
     padMode, padBankNext, lastTap = modePads, 0, nil;
+    knobSent, knobNext, knobLogged = {}, 0, false;
     windowShape = nil;
     sentPads, faderLast, faderHeld, watched = {}, {}, {}, {};
     wantedMode = nil;

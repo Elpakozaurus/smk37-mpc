@@ -26,6 +26,8 @@ void smk37_controls_run(uint32_t now);
 /* State shown on the screen and the LEDs. */
 unsigned smk37_held_notes(uint8_t notes[37]);
 unsigned smk37_note_presses(void);   /* grows on every key press */
+unsigned smk37_help(void);           /* the knob help screen is asked for */
+unsigned smk37_knob_bank(void);
 unsigned smk37_knob_turns(void);     /* grows on every knob step */
 int smk37_octave(void);
 unsigned smk37_pad_bank(void);

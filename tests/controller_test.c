@@ -186,8 +186,8 @@ int main(int argc, char **argv)
     smk37_control_event(SMK37_PEDAL, 0, 127); expect(0xb0, 64, 127);
     smk37_control_event(SMK37_PEDAL, 0, 100); nothing();
     smk37_control_event(SMK37_PEDAL, 0, 0); expect(0xb0, 64, 0);
-    smk37_control_event(SMK37_BUTTON, SMK37_STOP, 1); expect(0xbf, 33, 127);
-    smk37_control_event(SMK37_BUTTON, SMK37_STOP, 0); expect(0xbf, 33, 0);
+    smk37_control_event(SMK37_BUTTON, SMK37_REC, 1); expect(0xbf, 34, 127);
+    smk37_control_event(SMK37_BUTTON, SMK37_REC, 0); expect(0xbf, 34, 0);
     tap(SMK37_BT); assert(bluetooth == 0 && !strcmp(status(), "BLUETOOTH OFF"));
     tap(SMK37_BT); assert(bluetooth == 3);
 
@@ -313,6 +313,25 @@ int main(int argc, char **argv)
         sysex(MPC_PADS, (const char *)message, sizeof message);
         run(100);
         assert(screen[156 * 240 + 2] != 0x07e0);
+    }
+    { /* PARA: the knob help screen; nothing goes to the host. */
+        static const char *const names[8] = {"Filter Cutoff", "Resonance", "Attack", "Decay", "Sustain", "Release", "Pan", ""};
+        for (unsigned i = 0; i < 8; ++i) {
+            char message[24] = {(char)i, (char)(i * 18), names[i][0] != 0};
+            memcpy(message + 3, names[i], strlen(names[i]));
+            sysex(MPC_KNOB, message, 3 + (unsigned)strlen(names[i]));
+            run(20);
+        }
+        tap(SMK37_STOP); nothing();
+        assert(smk37_help() && (smk37_button_leds() & (1U << SMK37_STOP)));
+        sysex(MPC_PING, "", 0);
+        run(200);
+        assert(!strcmp(mpc_state()->knob[0].name, "Filter Cutoff") && mpc_state()->knob[6].position == 108);
+        frame(dir, "help");
+        tap(SMK37_STOP); nothing();
+        assert(!smk37_help());
+        sysex(MPC_PING, "", 0);
+        run(200);
     }
     /* A notice takes the parameter panel for five seconds; the rest stays. */
     {

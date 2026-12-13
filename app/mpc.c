@@ -4,7 +4,7 @@
 
 /* One producer (MIDI routing task), one consumer (control task). A full queue
  * drops the newest frame; the MPC script repeats its state periodically. */
-enum { QUEUE = 8 };
+enum { QUEUE = 16 };
 static struct { uint8_t length, bytes[MPC_MESSAGE_MAX]; } queue[QUEUE];
 static volatile unsigned head, tail;
 static struct mpc_view view;
@@ -82,6 +82,12 @@ static void apply(unsigned type, const uint8_t *d, unsigned n)
         unsigned used = take(view.notice[0], sizeof view.notice[0], d + 1, n - 1);
         take(view.notice[1], sizeof view.notice[1], d + 1 + used, n - 1 - used);
         changed(MPC_AREA_NOTICE);
+    } else if (type == MPC_KNOB && n >= 3 && d[0] < 16) {
+        /* knob, position, assigned, name */
+        view.knob[d[0]].position = d[1];
+        view.knob[d[0]].assigned = d[2];
+        take(view.knob[d[0]].name, sizeof view.knob[d[0]].name, d + 3, n - 3);
+        changed(MPC_AREA_KNOBS);
     } else if (type == MPC_PADS && n >= 50 && d[1] < MPC_MODES && (d[0] < 4 || d[0] == 127)) {
         /* bank (127: all four), pad mode, 16 x red green blue */
         view.pad_mode = d[1];

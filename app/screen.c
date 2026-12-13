@@ -58,6 +58,7 @@ struct model {
     char header[24], flags[24], chord[CHORD_NAME_SIZE], notes[40], status[24];
     uint8_t mpc, splash, mode; /* mode: MPC pad mode shown as a banner */
     uint8_t notice_colour;
+    uint8_t help, knob_bank;
     char notice[2][13]; /* large confirmation from the MPC, over its screen */
 };
 static struct model shown;
@@ -171,6 +172,61 @@ static void draw_local(void)
     big(210, shown.status, 2, TEXT);
 }
 
+/* A knob's travel, 270 degrees from lower left to lower right, radius 64. */
+static const int8_t arc[33][2] = {
+    {-45, 45}, {-51, 38}, {-56, 30}, {-60, 22}, {-63, 12}, {-64, 3}, {-64, -6}, {-62, -16}, {-59, -24}, {-55, -33}, {-49, -41}, {-43, -47}, {-36, -53}, {-27, -58}, {-19, -61}, {-9, -63}, {0, -64}, {9, -63}, {19, -61}, {27, -58}, {36, -53}, {43, -47}, {49, -41}, {55, -33}, {59, -24}, {62, -16}, {64, -6}, {64, 3}, {63, 12}, {60, 22}, {56, 30}, {51, 38}, {45, 45}};
+
+/* Up to two lines of ten characters, centred on a knob. */
+static void knob_name(unsigned x, unsigned y, const char *name)
+{
+    unsigned length = (unsigned)strlen(name), cut = length;
+    if (length > 10) {
+        cut = 10;
+        while (cut > 3 && name[cut] != ' ') --cut;
+        if (name[cut] != ' ') cut = 10;
+    }
+    for (unsigned line = 0; line < 2 && *name; ++line) {
+        char part[11];
+        unsigned n = line ? (unsigned)strlen(name) : cut;
+        if (n > 10) n = 10;
+        memcpy(part, name, n);
+        part[n] = 0;
+        if (n) text(x - (6U * n - 1U) / 2U, y + 11U * line, part, 1, TEXT);
+        name += n;
+        while (*name == ' ') ++name;
+    }
+}
+
+/* Help: the eight knobs of the bank, where they stand and what they turn. */
+static void draw_help(void)
+{
+    unsigned first = 8U * shown.knob_bank;
+    text(8, 8, shown.knob_bank ? "KNOBS 9-16" : "KNOBS 1-8", 2, ACCENT);
+    if (!shown.mpc) {
+        big(120, "NO MPC", 3, DIM);
+        return;
+    }
+    for (unsigned i = 0; i < 8; ++i) {
+        unsigned cx = 30U + 60U * (i % 4U), top_y = 32U + 104U * (i / 4U), cy = top_y + 38U;
+        unsigned position = remote.knob[first + i].position, assigned = remote.knob[first + i].assigned;
+        unsigned at = (position * 32U + 63U) / 127U;
+        if (at > 32) at = 32;
+        char label[4] = {'K', (char)('1' + i), 0, 0};
+        text(cx - 5U, top_y, label, 1, DIM);
+        for (unsigned step = 0; step <= 32; ++step)
+            fill((unsigned)((int)cx + arc[step][0] * 23 / 64 - 1), (unsigned)((int)cy + arc[step][1] * 23 / 64 - 1),
+                 3, 3, assigned && step <= at ? ACCENT : PANEL);
+        if (!assigned) {
+            text(cx - 2U, top_y + 68U, "-", 1, DIM);
+            continue;
+        }
+        for (int r = 3; r <= 17; ++r)
+            fill((unsigned)((int)cx + arc[at][0] * r / 64 - 1), (unsigned)((int)cy + arc[at][1] * r / 64 - 1),
+                 3, 3, TEXT);
+        knob_name(cx, top_y + 68U, remote.knob[first + i].name);
+    }
+}
+
 static void draw_mpc(void)
 {
     const struct mpc_view *m = &remote;
@@ -239,7 +295,8 @@ static void paint(void)
         if (!(dirty & (1U << band))) continue;
         top = band * ROWS;
         fill(0, top, 240, ROWS, BACK);
-        if (shown.splash) draw_splash();
+        if (shown.help) draw_help();
+        else if (shown.splash) draw_splash();
         else if (shown.mpc) draw_mpc();
         else draw_local();
         if (fm1_screen_submit(0, top, 240, ROWS, pixels, FM1_SCREEN_WIDTH * ROWS)) return;
@@ -338,6 +395,8 @@ static void refresh(uint32_t now)
     memset(&m, 0, sizeof m);
     m.mpc = (uint8_t)mpc_poll(now);
     describe_header(&m);
+    m.help = (uint8_t)smk37_help();
+    m.knob_bank = (uint8_t)smk37_knob_bank();
     if (m.mpc && !smk37_pad_transport()) m.mode = mpc_state()->pad_mode;
     describe_chord(&m, now);
     describe_last(&m, now);
@@ -365,8 +424,11 @@ static void refresh(uint32_t now)
     }
     if (now - started_at >= SPLASH_MS || m.chord[0] || m.notes[0] || m.status[0]) splash_over = 1;
     m.splash = !splash_over;
-    if (m.mpc != shown.mpc || m.splash != shown.splash) {
+    if (m.mpc != shown.mpc || m.splash != shown.splash || m.help != shown.help) {
         dirty = (1U << BANDS) - 1U;
+    } else if (m.help) {
+        if (m.knob_bank != shown.knob_bank || mpc_state()->revision[MPC_AREA_KNOBS] != remote.revision[MPC_AREA_KNOBS])
+            dirty = (1U << BANDS) - 1U;
     } else if (m.mpc) {
         const struct mpc_view *v = mpc_state();
         if (strcmp(m.status, shown.status) || m.mode != shown.mode) mark(152, 50);

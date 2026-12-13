@@ -19,7 +19,8 @@ numbered from 1. Button names are the ones printed on the SMK-37 Pro.
 | GLOBE | | + key: channel, scale root, reset |
 | BT | Bluetooth on/off | |
 | PATCH | pads to the control page and back | |
-| PARA, FX | MPC stop and record | |
+| PARA | help screen: the eight knobs, where they stand and what they turn | |
+| FX | MPC record | |
 | SEQ | MPC pad mode: pads, clips, scenes, mute, solo, rec arm, clip stop; leaves the control page | |
 | SEQ PLAY | play from the start | |
 | SEQ REC | overdub | |

@@ -18,7 +18,7 @@ enum { CC_MOD = 1, CC_FADER = 20, CC_BUTTON = 20, CC_CONTROL = 40, CC_SUSTAIN = 
 /* What each held key started, so the release matches whatever changed since. */
 static struct { uint8_t count, channel, arpeggiated, notes[VOICES]; } key[KEYS];
 static uint8_t pad_note[PADS], sounding[16][128];
-static uint8_t octave_step, pad_page, control_page, knob_bank, fader_bank, key_channel;
+static uint8_t help_page, octave_step, pad_page, control_page, knob_bank, fader_bank, key_channel;
 static uint8_t arp_on, repeat_on, chord_on, scale_on, full_level, levels_on, bt_on;
 static uint8_t scale_root, scale_type, levels_note, pedal_down, fader_seen, wheel_seen;
 static uint8_t wheel_value[2], shape[VOICES], shape_size, chord_keys[VOICES], chord_count;
@@ -395,6 +395,12 @@ static void button(unsigned id, int down)
         }
         return;
     }
+    /* Printed PARA: the knob help screen, inside the keyboard. STOP is a pad on
+     * the control page. */
+    if (id == SMK37_STOP) {
+        if (down) help_page ^= 1;
+        return;
+    }
     send(0xb0U | CH_BUTTONS, CC_BUTTON + id, down ? 127 : 0);
     const uint32_t banks = BIT_OF(SMK37_KNOB_BANK) | BIT_OF(SMK37_FADER_BANK);
     if (down) {
@@ -432,9 +438,9 @@ static void button(unsigned id, int down)
             /* It picks what the pads do, so it leaves the control page. The
              * mode's name is the MPC's to show. */
             control_page = 0;
-        } else if (id >= SMK37_STOP && id < SMK37_BUTTONS) {
-            static const char *const names[5] = {"STOP", "REC", "", "PLAY START", "OVERDUB"};
-            say(names[id - SMK37_STOP]);
+        } else if (id >= SMK37_REC && id < SMK37_BUTTONS) {
+            static const char *const names[4] = {"REC", "", "PLAY START", "OVERDUB"};
+            say(names[id - SMK37_REC]);
         }
         return;
     }
@@ -572,7 +578,7 @@ void smk37_controls_reset(void)
     memset(sounding, 0, sizeof sounding);
     head = tail = 0;
     defaults();
-    pad_page = control_page = knob_bank = fader_bank = pedal_down = fader_seen = wheel_seen = 0;
+    help_page = pad_page = control_page = knob_bank = fader_bank = pedal_down = fader_seen = wheel_seen = 0;
     bt_on = 1;
     levels_note = PAD_NOTE;
     wheel_value[0] = 64;
@@ -602,6 +608,8 @@ unsigned smk37_note_presses(void) { return presses; }
 unsigned smk37_knob_turns(void) { return turns; }
 int smk37_octave(void) { return (int)octave_step - OCTAVES; }
 unsigned smk37_pad_bank(void) { return pad_page; }
+unsigned smk37_help(void) { return help_page; }
+unsigned smk37_knob_bank(void) { return knob_bank; }
 unsigned smk37_pad_transport(void) { return control_page; }
 unsigned smk37_pads_down(void)
 {
@@ -616,7 +624,8 @@ unsigned smk37_button_leds(void)
     return (unsigned)(knob_bank << SMK37_KNOB_BANK | fader_bank << SMK37_FADER_BANK |
                       arp_on << SMK37_ARP | repeat_on << SMK37_NOTE_REPEAT | scale_on << SMK37_SCALE |
                       chord_on << SMK37_CHORD | bt_on << SMK37_BT |
-                      control_page << SMK37_PLAY);
+                      control_page << SMK37_PLAY |
+                      help_page << SMK37_STOP);
 }
 const char *smk37_status(unsigned *revision)
 {
