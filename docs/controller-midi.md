@@ -19,7 +19,7 @@ numbered from 1. Button names are the ones printed on the SMK-37 Pro.
 | GLOBE | | + key: channel, scale root, reset |
 | BT | Bluetooth on/off | |
 | PLAY, STOP, REC | MPC transport | |
-| SEQ | MPC pad mode: pads, clips, mute, solo, rec arm, clip stop; leaves the control page | |
+| SEQ | MPC pad mode: pads, clips, scenes, mute, solo, rec arm, clip stop; leaves the control page | |
 | SEQ PLAY | play from the start | |
 | SEQ REC | overdub | |
 
@@ -45,6 +45,9 @@ scale's triad while SCALE is on.
 
 In clips mode < and > move the clip matrix frame one track sideways, and one scene
 up or down while GLOBE is held; otherwise they select the previous or next track.
+
+In scenes mode each pad launches a scene in the scene's own colour, from the
+left pad of the upper row, then the lower row; < and > move by one scene.
 
 Pads are numbered from the lower left, as on the MPC. GLOBE + pad 1 toggles full
 level and GLOBE + pad 2 toggles 16 levels, on any pad page.

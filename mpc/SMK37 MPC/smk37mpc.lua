@@ -26,10 +26,10 @@ local ctPlayStart, ctStop, ctOverdub, ctBack, ctForward, ctLeft, ctRight, ctUndo
 local ctPlay, ctLayout, ctRec, ctMetronome, ctLoop, ctStopClips, ctTap, ctRedo = 48, 49, 50, 51, 52, 53, 54, 55;
 local ccEncoder, encoders, ccFader = 70, 16, 20;
 local padNote, padCount = 36, 64;
-local modePads, modeClips, modeMute, modeArm, modeSolo, modeStop = 0, 1, 2, 3, 4, 5;
+local modePads, modeClips, modeMute, modeArm, modeSolo, modeStop, modeScenes = 0, 1, 2, 3, 4, 5, 6;
 -- The order SEQ goes through them.
-local modeOrder = { modePads, modeClips, modeMute, modeSolo, modeArm, modeStop };
-local modeNames = { [0] = "MPC Pads", [1] = "Clips", [2] = "Track Mute", [3] = "Rec Arm", [4] = "Track Solo", [5] = "Clip Stop" };
+local modeOrder = { modePads, modeClips, modeScenes, modeMute, modeSolo, modeArm, modeStop };
+local modeNames = { [0] = "MPC Pads", [1] = "Clips", [2] = "Track Mute", [3] = "Rec Arm", [4] = "Track Solo", [5] = "Clip Stop", [6] = "Scenes" };
 local stateStopped = 2;          -- clipProperties State: below this the slot is empty
 
 local ticks = 0;
@@ -45,6 +45,7 @@ local padMode = modePads;
 local padBankNext = 0;           -- bank whose colours are read next
 local sentPads = {};             -- [bank] = last colour data
 local watched = {};              -- track, loop and metronome as last seen
+local sceneFirst = 0;            -- top scene of the scenes window
 local wantedMode, wantedTick;    -- pad mode SEQ picked, not applied yet
 local faderLast = {};            -- [track] = last position, for soft takeover
 local faderHeld = {};            -- [track] = true once the fader reached the volume
@@ -196,15 +197,26 @@ function followTrack()
     end);
 end
 
-local function showClipWindow(show)
+-- The window follows the MPC's in clips mode. In scenes mode it stays where the
+-- arrows put it: sixteen scenes, one per pad.
+local function showClipWindow(mode)
     pcall(function()
         local a = aperture();
-        if show then
+        if mode == modeClips or mode == modeScenes then
+            local scenes = mode == modeScenes;
             a.SetColumns(8);
-            a.SetRows(2);
+            a.SetRows(scenes and 16 or 2);
             a.SetLabel("SMK-37");
             followRow = 0;
             pcall(function() a.SetFollowOffsetY(0); end);
+            pcall(function() a.SetFollowsTUI(not scenes); end);
+            if scenes then
+                pcall(function()
+                    a.ActiveMatrix.value = "Normal";
+                    a.MoveToColumn(0);
+                    a.MoveToRow(sceneFirst);
+                end);
+            end
             a.Show();
         else
             a.Hide();
@@ -222,6 +234,17 @@ local function rgb(argb, divide)
     return string.char(((argb >> 16) & 255) // 2 // divide,
                        ((argb >> 8) & 255) // 2 // divide,
                        (argb & 255) // 2 // divide);
+end
+
+-- Scenes are read from the left pad of the upper row, then the lower row.
+local function sceneRow(pad)
+    return (pad + 8) % 16;
+end
+
+local function sceneColour(pad)
+    return read("\0\0\0", function()
+        return rgb(aperture().sceneProperties[sceneRow(pad)].Colour.value, 1);
+    end);
 end
 
 local function mpcPadColour(index)
@@ -248,9 +271,9 @@ local function clipColour(pad)
     end);
 end
 
--- Red, green, blue as sent: a muted track and a track not soloed. Lower values
--- hardly show on the keyboard's pads.
-local paleMute, paleSolo = "\16\12\0", "\0\7\20";
+-- Red, green, blue as sent: a muted track and a track not soloed, at half the
+-- brightness of the others. Much lower values hardly show on the pads.
+local paleMute, paleSolo = "\64\48\0", "\0\20\64";
 
 -- As on the Launchpad: one colour per mode, pale where it is off. A muted track
 -- is the pale one in mute mode.
@@ -295,6 +318,8 @@ local function updatePads(force)
             colours[#colours + 1] = mpcPadColour(bank * 16 + i);
         elseif padMode == modeClips then
             colours[#colours + 1] = clipColour(i);
+        elseif padMode == modeScenes then
+            colours[#colours + 1] = sceneColour(i);
         else
             colours[#colours + 1] = trackColour(i);
         end
@@ -338,7 +363,7 @@ local function setPadMode(mode)
         if padMode == modePads then mapMpcPads(false); else mapScriptPads(false); end
     end
     padMode, padBankNext, sentPads = mode, 0, {};
-    showClipWindow(mode == modeClips);
+    showClipWindow(mode);
     if remap then
         if padMode == modePads then mapMpcPads(true); else mapScriptPads(true); end
     end
@@ -349,6 +374,7 @@ local modeTitles = {
     [modePads] = { white, "MPC", "PADS" }, [modeClips] = { cyan, "CLIPS" },
     [modeMute] = { yellow, "TRACK", "MUTE" }, [modeSolo] = { blue, "TRACK", "SOLO" },
     [modeArm] = { red, "REC", "ARM" }, [modeStop] = { green, "CLIP", "STOP" },
+    [modeScenes] = { white, "LAUNCH", "SCENES" },
 };
 
 -- SEQ only picks a mode; it takes effect once the presses stop, so that a burst
@@ -361,7 +387,7 @@ local function cyclePadMode(step)
     repeat
         at = (at - 1 + step) % #modeOrder + 1;
         mode = modeOrder[at];
-    until (mode ~= modeClips and mode ~= modeStop) or clipsAvailable();
+    until (mode ~= modeClips and mode ~= modeStop and mode ~= modeScenes) or clipsAvailable();
     wantedMode, wantedTick = mode, ticks;
     notice(table.unpack(modeTitles[mode]));
 end
@@ -378,6 +404,13 @@ end
 
 local function hitPad(note)
     local row = (note - padNote) % 16;
+    if padMode == modeScenes then
+        local scene = sceneRow(row);
+        local ok, err = pcall(function() aperture().TriggerRow(scene); end);
+        if not ok then return log("scene launch failed: " .. tostring(err)); end
+        local name = read("", function() return aperture().sceneProperties[scene].Name.value; end);
+        return notice(white, "SCENE " .. (sceneFirst + scene + 1), name);
+    end
     if padMode == modeClips then
         local column, scene = cellOfPad(row);
         pcall(function()
@@ -492,7 +525,17 @@ end
 
 -- < and > pick tracks. In clips mode they move the frame on the clip matrix
 -- instead: sideways, or up and down while GLOBE is held.
+local function moveScenes(forward)
+    local wanted = math.max(sceneFirst + (forward and 1 or -1), 0);
+    local ok, err = pcall(function() aperture().MoveToRow(wanted); end);
+    if not ok then return log("scene window failed: " .. tostring(err)); end
+    -- The MPC stops the window at its last scene.
+    sceneFirst = read(wanted, function() return aperture().ToGlobalRow(0); end);
+    notice(white, "SCENES", (sceneFirst + 1) .. "-" .. (sceneFirst + 16));
+end
+
 local function arrow(forward)
+    if padMode == modeScenes then return moveScenes(forward); end
     if padMode ~= modeClips then return selectTrack(forward); end
     local ok, err = pcall(function()
         if globeHeld then

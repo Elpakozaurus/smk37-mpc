@@ -413,6 +413,8 @@ static void button(unsigned id, int down)
                     say(id == SMK37_PREV ? "CLIPS UP" : "CLIPS DOWN");
                 else
                     say(id == SMK37_PREV ? "CLIPS LEFT" : "CLIPS RIGHT");
+            } else if (mpc_active() && mpc_state()->pad_mode == MPC_MODE_SCENES) {
+                say(id == SMK37_PREV ? "SCENES BACK" : "SCENES ON");
             } else {
                 say(id == SMK37_PREV ? "PREV TRACK" : "NEXT TRACK");
             }

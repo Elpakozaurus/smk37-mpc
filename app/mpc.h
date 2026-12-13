@@ -7,7 +7,7 @@
 /* MPC companion screen. Protocol: docs/mpc-protocol.md.
  * F0 7D 'M' 'P' 01 type data... F7, all data bytes 7-bit, text ASCII. */
 enum { MPC_PING = 0, MPC_TRACK = 1, MPC_PARAM = 2, MPC_MIXER = 3, MPC_TRANSPORT = 4, MPC_PADS = 5, MPC_NOTICE = 6, MPC_BYE = 0x7f };
-enum { MPC_MODE_PADS, MPC_MODE_CLIPS, MPC_MODE_MUTE, MPC_MODE_ARM, MPC_MODE_SOLO, MPC_MODE_STOP, MPC_MODES };
+enum { MPC_MODE_PADS, MPC_MODE_CLIPS, MPC_MODE_MUTE, MPC_MODE_ARM, MPC_MODE_SOLO, MPC_MODE_STOP, MPC_MODE_SCENES, MPC_MODES };
 enum { MPC_PLAYING = 1, MPC_RECORDING = 2, MPC_OVERDUB = 4, MPC_LOOP = 8 };
 /* Screen regions that are redrawn independently. */
 enum { MPC_AREA_TRACK, MPC_AREA_PARAM, MPC_AREA_MIXER, MPC_AREA_TRANSPORT, MPC_AREA_PADS, MPC_AREA_NOTICE, MPC_AREAS };

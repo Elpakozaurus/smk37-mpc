@@ -204,8 +204,8 @@ static void draw_mpc(void)
         big(170, shown.status, 2, AMBER);
     } else if (shown.mode) {
         /* What the pads do now, in the colour they have on the keyboard. */
-        static const char *const names[MPC_MODES] = {"", "CLIPS", "MUTE", "REC ARM", "SOLO", "CLIP STOP"};
-        static const uint16_t colors[MPC_MODES] = {0, ACCENT, YELLOW, RED, BLUE, GREEN};
+        static const char *const names[MPC_MODES] = {"", "CLIPS", "MUTE", "REC ARM", "SOLO", "CLIP STOP", "SCENES"};
+        static const uint16_t colors[MPC_MODES] = {0, ACCENT, YELLOW, RED, BLUE, GREEN, TEXT};
         fill(0, 154, 240, 46, colors[shown.mode]);
         big(163, names[shown.mode], 4, BACK);
     } else {
@@ -252,7 +252,7 @@ static void describe_header(struct model *m)
 {
     int octave = smk37_octave();
     static const char banks[] = "ABCD";
-    static const char *const modes[MPC_MODES] = {"PADS ", "CLIPS", "MUTE", "ARM", "SOLO", "STOP"};
+    static const char *const modes[MPC_MODES] = {"PADS ", "CLIPS", "MUTE", "ARM", "SOLO", "STOP", "SCENE"};
     char bank[2] = {banks[smk37_pad_bank() & 3U], 0};
     unsigned mode = m->mpc ? mpc_state()->pad_mode : MPC_MODE_PADS, on = smk37_button_leds();
     append(m->header, sizeof m->header, "OCT ");

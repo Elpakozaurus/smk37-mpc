@@ -296,8 +296,8 @@ int main(int argc, char **argv)
     frame(dir, "mpc");
     { /* A pad mode other than the MPC pads is a banner on the keyboard. */
         static uint8_t message[50];
-        static const uint16_t colors[] = {0x07ff, 0xffe0, 0xf800, 0x2b5f, 0x07e0};
-        static const char *const names[] = {"mode-clips", "mode-mute", "mode-arm", "mode-solo", "mode-stop"};
+        static const uint16_t colors[] = {0x07ff, 0xffe0, 0xf800, 0x2b5f, 0x07e0, 0xef5d};
+        static const char *const names[] = {"mode-clips", "mode-mute", "mode-arm", "mode-solo", "mode-stop", "mode-scenes"};
         for (unsigned mode = MPC_MODE_CLIPS; mode < MPC_MODES; ++mode) {
             message[0] = 127;
             message[1] = (uint8_t)mode;
