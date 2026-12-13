@@ -10,7 +10,7 @@ local outPort = 0;
 local TICK_MS = 50;
 local PING_TICKS = 20;           -- 1 s; the keyboard leaves the MPC screen after 5 s of silence
 local REFRESH_TICKS = 60;        -- repeat everything every 3 s in case a frame was lost
-local MODE_TICKS = 6;            -- quiet time after SEQ before the pads change
+local MODE_TICKS = 10;            -- quiet time after SEQ before the pads change
 local SETTLE_TICKS = 6;          -- ignore Q-Link changes caused by switching tracks
 
 local PING, TRACK, PARAM, MIXER, TRANSPORT, PADS, NOTICE, BYE = 0, 1, 2, 3, 4, 5, 6, 127;
@@ -46,6 +46,7 @@ local padBankNext = 0;           -- bank whose colours are read next
 local sentPads = {};             -- [bank] = last colour data
 local watched = {};              -- track, loop and metronome as last seen
 local sceneFirst = 0;            -- top scene of the scenes window
+local windowShape;               -- mode the clip window is set up for, nil: closed
 local wantedMode, wantedTick;    -- pad mode SEQ picked, not applied yet
 local faderLast = {};            -- [track] = last position, for soft takeover
 local faderHeld = {};            -- [track] = true once the fader reached the volume
@@ -197,31 +198,39 @@ function followTrack()
     end);
 end
 
--- The window follows the MPC's in clips mode. In scenes mode it stays where the
--- arrows put it: sixteen scenes, one per pad.
+-- The MPC has crashed (SEGV) while this window was being reopened on every mode
+-- change. So it is opened once, stays open in the other modes, and is only
+-- reshaped between clips and scenes.
+local function windowStep(name, call)
+    log("window: " .. name);
+    local ok, err = pcall(call);
+    if not ok then log("window " .. name .. " failed: " .. tostring(err)); end
+end
+
 local function showClipWindow(mode)
-    pcall(function()
-        local a = aperture();
-        if mode == modeClips or mode == modeScenes then
-            local scenes = mode == modeScenes;
-            a.SetColumns(8);
-            a.SetRows(scenes and 16 or 2);
-            a.SetLabel("SMK-37");
-            followRow = 0;
-            pcall(function() a.SetFollowOffsetY(0); end);
-            pcall(function() a.SetFollowsTUI(not scenes); end);
-            if scenes then
-                pcall(function()
-                    a.ActiveMatrix.value = "Normal";
-                    a.MoveToColumn(0);
-                    a.MoveToRow(sceneFirst);
-                end);
-            end
-            a.Show();
-        else
-            a.Hide();
-        end
-    end);
+    if mode ~= modeClips and mode ~= modeScenes then return; end
+    if mode == windowShape then return; end
+    local first, scenes = windowShape == nil, mode == modeScenes;
+    windowShape, followRow = mode, 0;
+    if first then
+        windowStep("columns", function() aperture().SetColumns(8); end);
+        windowStep("label", function() aperture().SetLabel("SMK-37"); end);
+    end
+    windowStep("rows", function() aperture().SetRows(scenes and 16 or 2); end);
+    windowStep("offset", function() aperture().SetFollowOffsetY(0); end);
+    windowStep("follow", function() aperture().SetFollowsTUI(not scenes); end);
+    if scenes then
+        windowStep("matrix", function() aperture().ActiveMatrix.value = "Normal"; end);
+        windowStep("column", function() aperture().MoveToColumn(0); end);
+        windowStep("row", function() aperture().MoveToRow(sceneFirst); end);
+    end
+    if first then windowStep("show", function() aperture().Show(); end); end
+end
+
+local function hideClipWindow()
+    if windowShape == nil then return; end
+    windowShape = nil;
+    windowStep("hide", function() aperture().Hide(); end);
 end
 
 -- Pads count from the lower left; aperture rows count from the top.
@@ -685,6 +694,7 @@ function smk37mpc.OnLoad()
     ticks, sent, qlinkSlot, qlinkSeen, boundQLinks = 0, {}, nil, {}, {};
     settle = SETTLE_TICKS;
     padMode, padBankNext, lastTap = modePads, 0, nil;
+    windowShape = nil;
     sentPads, faderLast, faderHeld, watched = {}, {}, {}, {};
     wantedMode = nil;
     mapButtons(true);
@@ -701,7 +711,7 @@ function smk37mpc.OnUnload()
     mapButtons(false);
     mapKnobs(false);
     if padMode == modePads then mapMpcPads(false); else mapScriptPads(false); end
-    showClipWindow(false);
+    hideClipWindow();
     send(BYE);
     log("OnUnload");
 end
