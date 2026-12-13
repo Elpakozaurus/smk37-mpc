@@ -135,7 +135,9 @@ int main(int argc, char **argv)
     assert(smk37_pad_transport() && !(smk37_button_leds() & 3));
     smk37_control_event(SMK37_PAD, PAD(2), 0); expect(0x89, 38, 0);
     for (unsigned id = 0; id < SMK37_TRANSPORTS; ++id) {
-        smk37_control_event(SMK37_PAD, PAD(id), 100); expect(0xbf, 40 + id, 127);
+        smk37_control_event(SMK37_PAD, PAD(id), 100);
+        if (id == SMK37_T_STOP_ALL) { expect(0xbf, 40 + id, 127); expect(0xbf, 40 + id, 0); }
+        expect(0xbf, 40 + id, 127);
         smk37_control_event(SMK37_PRESSURE, PAD(id), 90); nothing();
         smk37_control_event(SMK37_PAD, PAD(id), 0); expect(0xbf, 40 + id, 0);
     }

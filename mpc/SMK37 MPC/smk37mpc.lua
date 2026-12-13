@@ -387,8 +387,6 @@ local actions = {
     [ctStop] = function() mpc.sequencer.Stop(); end,
     [ctOverdub] = function() mpc.sequencer.Overdub(); end,
     [ctPlay] = function() mpc.sequencer.Play(); end,
-    -- ctStopAll is left unmapped: calling Stop twice and StopAllClips from here
-    -- left a Live III silent, so it waits for a way to press the MPC's own STOP.
     [ctRec] = function() mpc.sequencer.Record(); end,
     [ctBack] = function() mpc.sequencer.BarBack(); end,
     [ctForward] = function() mpc.sequencer.BarForward(); end,
@@ -405,6 +403,14 @@ local actions = {
 
 local function mapButtons(add)
     local script = smk37mpc.mappings.script;
+    -- STOP ALL is the MPC's own STOP button; the keyboard presses it twice.
+    local surface = smk37mpc.mappings.controlSurface;
+    pcall(surface.RemoveCCToControl, chButtons, ctStopAll);
+    if add then
+        local ok, err = pcall(surface.AddCCToControl, chButtons, ctStopAll, "Stop");
+        local known, mapped = pcall(surface.IsControlMapped, "Stop");
+        log("STOP button mapped: " .. tostring(ok and known and mapped) .. (ok and "" or " " .. tostring(err)));
+    end
     for cc in pairs(actions) do
         if add then
             pcall(script.AddCCToScript, chButtons, cc);

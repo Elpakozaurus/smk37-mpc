@@ -300,6 +300,10 @@ static void control_pad(unsigned at, int down)
     static const char *const names[SMK37_TRANSPORTS] = {"PLAY START", "STOP", "OVERDUB", "BAR BACK",
         "BAR FWD", "STEP BACK", "STEP FWD", "UNDO", "PLAY", "STOP ALL", "REC", "METRONOME", "LOOP",
         "STOP CLIPS", "TAP TEMPO", "REDO"};
+    if (down && at == SMK37_T_STOP_ALL) { /* two presses of the MPC's STOP */
+        send(0xb0U | CH_BUTTONS, CC_CONTROL + at, 127);
+        send(0xb0U | CH_BUTTONS, CC_CONTROL + at, 0);
+    }
     send(0xb0U | CH_BUTTONS, CC_CONTROL + at, down ? 127 : 0);
     if (!down) return;
     say(names[at]);
