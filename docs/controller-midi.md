@@ -9,7 +9,7 @@ numbered from 1. Button names are the ones printed on the SMK-37 Pro.
 | --- | --- | --- |
 | KNOB BANK | encoders 1-8 or 9-16 | |
 | FADER BANK | faders 1-4 or 5-8 | |
-| KNOB BANK + FADER BANK ("PAD BANK") | pads: A, control page, B, C, D | |
+| KNOB BANK + FADER BANK ("PAD BANK") | pads: A, B, C, D | |
 | < and > | previous / next track | |
 | OCT- and OCT+ | octave, -3 to +3; both: reset | |
 | ARP | arpeggiator on/off | + key: arpeggiator setting |
@@ -18,7 +18,8 @@ numbered from 1. Button names are the ones printed on the SMK-37 Pro.
 | CHORD | one key plays a chord | + keys: store that chord shape |
 | GLOBE | | + key: channel, scale root, reset |
 | BT | Bluetooth on/off | |
-| PLAY, STOP, REC | MPC transport | |
+| PATCH | pads to the control page and back | |
+| PARA, FX | MPC stop and record | |
 | SEQ | MPC pad mode: pads, clips, scenes, mute, solo, rec arm, clip stop; leaves the control page | |
 | SEQ PLAY | play from the start | |
 | SEQ REC | overdub | |
@@ -36,7 +37,7 @@ Scales: major, minor, harmonic minor, dorian, mixolydian, major pentatonic,
 minor pentatonic, blues. With no stored shape CHORD plays a major triad, or the
 scale's triad while SCALE is on.
 
-## Control page (second pad page)
+## Control page (PATCH)
 
 | Pads | Left to right |
 | --- | --- |
@@ -66,7 +67,8 @@ level and GLOBE + pad 2 toggles 16 levels, on any pad page.
 
 Button numbers, the panel read left to right: 0 KNOB BANK, 1 FADER BANK, 2 <,
 3 >, 4 OCT-, 5 OCT+, 6 ARP, 7 NOTE REPEAT, 8 SCALE, 9 CHORD, 10 GLOBE, 11 BT,
-12 PLAY, 13 STOP, 14 REC, 15 SEQ, 16 SEQ PLAY, 17 SEQ REC.
+12 PLAY, 13 STOP, 14 REC, 15 SEQ, 16 SEQ PLAY, 17 SEQ REC. PATCH (12) sends
+nothing; PARA and FX are 13 and 14.
 
 Faders and wheels send nothing until first moved after power on. Incoming notes
 are ignored; the MPC screen uses SysEx (mpc-protocol.md).

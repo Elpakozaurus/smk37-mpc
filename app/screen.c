@@ -387,12 +387,11 @@ static void refresh(uint32_t now)
     remote = *mpc_state();
 }
 
-/* Button LEDs show the modes that are on; PLAY and REC follow the MPC. */
+/* Button LEDs show the modes that are on; REC and overdub follow the MPC. */
 static void lights(void)
 {
     unsigned flags = shown.mpc ? remote.flags : 0, pads = smk37_pads_down();
     unsigned leds = smk37_button_leds();
-    if (flags & MPC_PLAYING) leds |= 1U << SMK37_PLAY;
     if (flags & MPC_RECORDING) leds |= 1U << SMK37_REC;
     if (flags & MPC_OVERDUB) leds |= 1U << SMK37_SEQ_REC;
     for (unsigned i = 0; i < SMK37_BUTTONS; ++i) smk37_led(i, !!(leds & (1U << i)));

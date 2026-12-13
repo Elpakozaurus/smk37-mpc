@@ -131,7 +131,8 @@ int main(int argc, char **argv)
     smk37_control_event(SMK37_PRESSURE, PAD(2), 55); expect(0xa9, 38, 55);
     run(50);
     assert(leds[14 + PAD(2)]); /* lit by scan id */
-    pad_bank(); /* control page */
+    tap(SMK37_PLAY); /* PATCH: the control page; nothing goes to the host */
+    nothing();
     assert(smk37_pad_transport() && !(smk37_button_leds() & 3));
     smk37_control_event(SMK37_PAD, PAD(2), 0); expect(0x89, 38, 0);
     for (unsigned id = 0; id < SMK37_TRANSPORTS; ++id) {
@@ -151,16 +152,18 @@ int main(int argc, char **argv)
     assert(smk37_pad_bank() == 1);
     smk37_control_event(SMK37_PAD, PAD(3), 40); expect(0x99, 38, 31); /* 16 levels of the last pad */
     smk37_control_event(SMK37_PAD, PAD(3), 0); expect(0x89, 38, 0);
-    for (unsigned i = 0; i < 4; ++i) pad_bank();
-    assert(smk37_pad_transport());
+    for (unsigned i = 0; i < 4; ++i) pad_bank(); /* all four banks, no control page */
+    assert(smk37_pad_bank() == 1 && !smk37_pad_transport());
+    tap(SMK37_PLAY);
+    assert(smk37_pad_transport() && (smk37_button_leds() & (1U << SMK37_PLAY)));
     tap(SMK37_SEQ); /* leaves the control page for the SEQ pad modes */
-    assert(!smk37_pad_transport() && smk37_pad_bank() == 0);
-    pad_bank(); /* back to it */
+    assert(!smk37_pad_transport() && smk37_pad_bank() == 1);
+    tap(SMK37_PLAY); /* back to it */
     assert(smk37_pad_transport()); sent_count = 0;
     hold(SMK37_GLOBE);
     smk37_control_event(SMK37_PAD, PAD(1), 90); smk37_control_event(SMK37_PAD, PAD(1), 0);
     let(SMK37_GLOBE); sent_count = 0;
-    pad_bank(); sent_count = 0;
+    tap(SMK37_PLAY); sent_count = 0; /* and off again, to bank B */
     smk37_control_event(SMK37_PAD, PAD(0), 20); expect(0x99, 52, 127); /* full level */
     smk37_control_event(SMK37_PAD, PAD(0), 0); expect(0x89, 52, 0);
     for (unsigned i = 0; i < 3; ++i) pad_bank();
@@ -183,8 +186,8 @@ int main(int argc, char **argv)
     smk37_control_event(SMK37_PEDAL, 0, 127); expect(0xb0, 64, 127);
     smk37_control_event(SMK37_PEDAL, 0, 100); nothing();
     smk37_control_event(SMK37_PEDAL, 0, 0); expect(0xb0, 64, 0);
-    smk37_control_event(SMK37_BUTTON, SMK37_PLAY, 1); expect(0xbf, 32, 127);
-    smk37_control_event(SMK37_BUTTON, SMK37_PLAY, 0); expect(0xbf, 32, 0);
+    smk37_control_event(SMK37_BUTTON, SMK37_STOP, 1); expect(0xbf, 33, 127);
+    smk37_control_event(SMK37_BUTTON, SMK37_STOP, 0); expect(0xbf, 33, 0);
     tap(SMK37_BT); assert(bluetooth == 0 && !strcmp(status(), "BLUETOOTH OFF"));
     tap(SMK37_BT); assert(bluetooth == 3);
 
@@ -287,7 +290,7 @@ int main(int argc, char **argv)
     run(100);
     assert(smk37_pad_color(PAD(0), 0) == 0x3f2001 && smk37_pad_color(PAD(1), 0) == 0);
     assert(smk37_pad_color(PAD(0), 1) == 0x303030 && mpc_state()->pad_mode == MPC_MODE_CLIPS);
-    assert((lamps & (1U << SMK37_PLAY)) && (lamps & (1U << SMK37_REC)));
+    assert(!(lamps & (1U << SMK37_PLAY)) && (lamps & (1U << SMK37_REC)));
     frame(dir, "mpc-chord");
     key(9, 0); key(12, 0); key(16, 0); key(19, 0);
     run(2100);
