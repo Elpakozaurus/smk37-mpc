@@ -149,6 +149,8 @@ local function update(kind, data, force)
     return false;
 end
 
+local followTrack; -- defined with the clip pads below
+
 local function onTrackChanged()
     settle = SETTLE_TICKS;
     qlinkSlot = nil;
@@ -169,7 +171,7 @@ local function trackCount()
     return read(0, function() return mpc.tracks.normalTracks.Count.value; end);
 end
 
-local function followTrack()
+function followTrack()
     if padMode ~= modeClips then return; end
     pcall(function()
         aperture().ActiveMatrix.value = "Normal";
