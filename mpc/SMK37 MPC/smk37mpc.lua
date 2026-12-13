@@ -19,6 +19,7 @@ local chKeys, chPads, chButtons = 0, 9, 15;
 -- Buttons: CC 20 + button number on channel 16.
 local ccPrev, ccNext, ccPlay, ccStop, ccRec = 22, 23, 32, 33, 34;
 local ccPadMode, ccPlayStart, ccOverdub = 35, 36, 37;
+local ccGlobe = 30;
 -- Pads of the keyboard's control page: lower row, then upper row.
 local ctPlayStart, ctStop, ctOverdub, ctBack, ctForward, ctLeft, ctRight, ctUndo = 40, 41, 42, 43, 44, 45, 46, 47;
 local ctPlay, ctLayout, ctRec, ctMetronome, ctLoop, ctStopClips, ctTap, ctRedo = 48, 49, 50, 51, 52, 53, 54, 55;
@@ -34,6 +35,7 @@ local qlinkSlot = nil;           -- Q-Link shown on the keyboard
 local qlinkSeen = {};            -- [index] = last "name \0 value"
 local settle = SETTLE_TICKS;
 local qlinkColumns, qlinkToggled = false, nil;
+local globeHeld = false;
 local boundQLinks = {};
 local padMode = modePads;
 local padBankNext = 0;           -- bank whose colours are read next
@@ -387,6 +389,16 @@ local function selectTrack(forward)
     end);
 end
 
+-- < and > pick tracks. In clips mode they move the frame on the clip matrix
+-- instead: sideways, or up and down while GLOBE is held.
+local function arrow(forward)
+    if padMode ~= modeClips then return selectTrack(forward); end
+    local move;
+    if globeHeld then move = forward and "MoveDown" or "MoveUp";
+    else move = forward and "MoveRight" or "MoveLeft"; end
+    pcall(function() aperture()[move](1); end);
+end
+
 local function tapTempo()
     local now = smk37mpc.timer.Now();
     local gap = lastTap and now - lastTap;
@@ -397,8 +409,8 @@ local function tapTempo()
 end
 
 local actions = {
-    [ccPrev] = function() selectTrack(false); end,
-    [ccNext] = function() selectTrack(true); end,
+    [ccPrev] = function() arrow(false); end,
+    [ccNext] = function() arrow(true); end,
     [ccPlay] = function() mpc.sequencer.Play(); end,
     [ccStop] = function() mpc.sequencer.Stop(); end,
     [ccRec] = function() mpc.sequencer.Record(); end,
@@ -426,6 +438,11 @@ local actions = {
 
 local function mapButtons(add)
     local script = smk37mpc.mappings.script;
+    if add then
+        pcall(script.AddCCToScript, chButtons, ccGlobe);
+    else
+        pcall(script.RemoveCCToScript, chButtons, ccGlobe);
+    end
     for cc in pairs(actions) do
         if add then
             pcall(script.AddCCToScript, chButtons, cc);
@@ -448,6 +465,8 @@ end
 function smk37mpc.HandleMIDICC(channel, cc, value)
     if channel == chKeys and cc >= ccFader and cc < ccFader + 8 then
         moveFader(cc - ccFader, value);
+    elseif channel == chButtons and cc == ccGlobe then
+        globeHeld = value > 0;
     elseif channel == chButtons and value > 0 and actions[cc] then
         actions[cc]();
     end

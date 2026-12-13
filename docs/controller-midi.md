@@ -42,6 +42,9 @@ scale's triad while SCALE is on.
 | Lower row, as printed | play start, stop (the pause symbol), overdub, one bar back, one bar forward, fine step back, fine step forward, undo |
 | Upper row | play, Q-Link rows/columns, record, metronome, loop, stop all clips, tap tempo, redo |
 
+In clips mode < and > move the clip matrix frame one track sideways, and one scene
+up or down while GLOBE is held; otherwise they select the previous or next track.
+
 Pads are numbered from the lower left, as on the MPC. GLOBE + pad 1 toggles full
 level and GLOBE + pad 2 toggles 16 levels, on any pad page.
 
