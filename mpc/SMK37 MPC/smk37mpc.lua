@@ -20,8 +20,8 @@ local chKeys, chPads, chButtons = 0, 9, 15;
 local ccPrev, ccNext, ccPlay, ccStop, ccRec = 22, 23, 32, 33, 34;
 local ccPadMode, ccPlayStart, ccOverdub = 35, 36, 37;
 -- Pads of the keyboard's control page: lower row, then upper row.
-local ctPlay, ctStop, ctRec, ctBack, ctForward, ctLeft, ctRight, ctUndo = 40, 41, 42, 43, 44, 45, 46, 47;
-local ctTap, ctMetronome, ctLoop, ctStopClips, ctRedo = 50, 51, 52, 53, 55;
+local ctPlayStart, ctStop, ctOverdub, ctBack, ctForward, ctLeft, ctRight, ctUndo = 40, 41, 42, 43, 44, 45, 46, 47;
+local ctPlay, ctStopAll, ctRec, ctMetronome, ctLoop, ctStopClips, ctTap, ctRedo = 48, 49, 50, 51, 52, 53, 54, 55;
 local ccEncoder, encoders, ccFader = 70, 16, 20;
 local padNote, padCount = 36, 64;
 local modePads, modeClips, modeMute, modeArm = 0, 1, 2, 3;
@@ -171,12 +171,33 @@ local function trackCount()
     return read(0, function() return mpc.tracks.normalTracks.Count.value; end);
 end
 
+-- Clips mode shows two scenes of eight tracks, laid out as on the MPC: the upper
+-- pad row is the upper scene, left to right are tracks.
 function followTrack()
     if padMode ~= modeClips then return; end
     pcall(function()
         aperture().ActiveMatrix.value = "Normal";
-        aperture().MoveToColumn(mpc.tracks.currentTrack.Index.value);
+        aperture().MoveToColumn(mpc.tracks.currentTrack.Index.value // 8 * 8);
     end);
+end
+
+local function showClipWindow(show)
+    pcall(function()
+        local a = aperture();
+        if show then
+            a.SetColumns(8);
+            a.SetRows(2);
+            a.SetLabel("SMK-37");
+            a.Show();
+        else
+            a.Hide();
+        end
+    end);
+end
+
+-- Pads count from the lower left; aperture rows count from the top.
+local function cellOfPad(pad)
+    return pad % 8, pad < 8 and 1 or 0;
 end
 
 -- The keyboard's LEDs take 7 bits per channel.
@@ -194,9 +215,10 @@ local function mpcPadColour(index)
     return rgb(colour or 0, 1);
 end
 
-local function clipColour(row)
+local function clipColour(pad)
+    local column, row = cellOfPad(pad);
     return read("\0\0\0", function()
-        local cell = aperture().clipProperties[0][row];
+        local cell = aperture().clipProperties[column][row];
         local state = cell.State.value;
         if state < stateStopped then
             return rgb(cell.Selected.value and 0xFFFFFF or 0, 4);
@@ -272,6 +294,7 @@ end
 local function setPadMode(mode)
     if padMode == modePads then mapMpcPads(false); else mapScriptPads(false); end
     padMode, padBankNext, sentPads = mode, 0, {};
+    showClipWindow(mode == modeClips);
     if padMode == modePads then mapMpcPads(true); else mapScriptPads(true); end
     followTrack();
 end
@@ -288,9 +311,10 @@ end
 local function hitPad(note)
     local row = (note - padNote) % 16;
     if padMode == modeClips then
+        local column, scene = cellOfPad(row);
         pcall(function()
-            aperture().SelectClip(0, row);
-            aperture().TriggerClip(0, row);
+            aperture().SelectClip(column, scene);
+            aperture().TriggerClip(column, scene);
         end);
     elseif row < trackCount() then
         pcall(function()
@@ -306,19 +330,12 @@ end
 
 --------------------------------------- KNOBS AND FADERS --------------------------------------
 
--- Same order as Akai's MPK: knobs 1-4 are Q-Links 5-8, knobs 5-8 are Q-Links 1-4.
--- The keyboard's second knob bank sends the next eight numbers.
-local function qlinkForKnob(knob)
-    local row = knob // 4;
-    return (row + 1 - (row % 2) * 2) * 4 + knob % 4;
-end
-
 local function mapKnobs(add)
     for knob = 0, encoders - 1 do
         pcall(smk37mpc.mappings.controlSurface.qlinks.RemoveInfiniteCCToQLink, chKeys, ccEncoder + knob);
         if add then
             pcall(smk37mpc.mappings.controlSurface.qlinks.AddInfiniteCCToQLink,
-                  chKeys, ccEncoder + knob, qlinkForKnob(knob));
+                  chKeys, ccEncoder + knob, knob); -- knobs 1-4 are the bottom Q-Link row, and up
         end
     end
 end
@@ -366,8 +383,16 @@ local actions = {
     [ccPadMode] = function() cyclePadMode(1); end,
     [ccPlayStart] = function() mpc.sequencer.PlayStart(); end,
     [ccOverdub] = function() mpc.sequencer.Overdub(); end,
-    [ctPlay] = function() mpc.sequencer.Play(); end,
+    [ctPlayStart] = function() mpc.sequencer.PlayStart(); end,
     [ctStop] = function() mpc.sequencer.Stop(); end,
+    [ctOverdub] = function() mpc.sequencer.Overdub(); end,
+    [ctPlay] = function() mpc.sequencer.Play(); end,
+    -- The double press of STOP: stop, then stop again to silence what rings on.
+    [ctStopAll] = function()
+        mpc.sequencer.Stop();
+        mpc.sequencer.Stop();
+        pcall(function() mpc.clipMatrix.StopAllClips(); end);
+    end,
     [ctRec] = function() mpc.sequencer.Record(); end,
     [ctBack] = function() mpc.sequencer.BarBack(); end,
     [ctForward] = function() mpc.sequencer.BarForward(); end,
@@ -452,6 +477,7 @@ function smk37mpc.OnUnload()
     mapButtons(false);
     mapKnobs(false);
     if padMode == modePads then mapMpcPads(false); else mapScriptPads(false); end
+    showClipWindow(false);
     send(BYE);
     log("OnUnload");
 end

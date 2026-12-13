@@ -39,11 +39,11 @@ scale's triad while SCALE is on.
 
 | Pads | Left to right |
 | --- | --- |
-| Lower row, as printed | play, stop (the pause symbol), record, one bar back, one bar forward, fine step back, fine step forward, undo |
-| Upper row | full level, 16 levels, tap tempo, metronome, loop, stop all clips, unused, redo |
+| Lower row, as printed | play start, stop (the pause symbol), overdub, one bar back, one bar forward, fine step back, fine step forward, undo |
+| Upper row | play, stop all (stop twice), record, metronome, loop, stop all clips, tap tempo, redo |
 
-Full level and 16 levels act on the keyboard itself. Pads are numbered from the
-lower left, as on the MPC.
+Pads are numbered from the lower left, as on the MPC. GLOBE + pad 1 toggles full
+level and GLOBE + pad 2 toggles 16 levels, on any pad page.
 
 ## Messages
 
@@ -66,7 +66,9 @@ are ignored; the MPC screen uses SysEx (mpc-protocol.md).
 
 ## With the MPC profile (mpc/SMK37 MPC)
 
-Encoders drive Q-Links 1-16. Note repeat and the arpeggiator take the MPC's Time
+Encoders 1-4 are the bottom Q-Link row, 5-8 the row above;
+the second knob bank the upper two. Clips mode shows two scenes of eight tracks,
+the upper pad row being the upper scene. Note repeat and the arpeggiator take the MPC's Time
 Correct value; the RATE keys override it until Time Correct changes. Faders set the volume of tracks 1-8; a fader acts
 once it reaches the current level. Pads are MPC pads A-D, or clips, mute and
 rec arm for the first 16 (SEQ). The transport buttons, track arrows and control

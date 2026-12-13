@@ -297,19 +297,12 @@ static void store_chord(void)
 
 static void control_pad(unsigned at, int down)
 {
-    static const char *const names[SMK37_TRANSPORTS] = {"PLAY", "STOP", "REC", "BAR BACK", "BAR FWD",
-        "STEP BACK", "STEP FWD", "UNDO", "FULL LEVEL", "16 LEVELS", "TAP TEMPO", "METRONOME", "LOOP",
-        "STOP CLIPS", "", "REDO"};
+    static const char *const names[SMK37_TRANSPORTS] = {"PLAY START", "STOP", "OVERDUB", "BAR BACK",
+        "BAR FWD", "STEP BACK", "STEP FWD", "UNDO", "PLAY", "STOP ALL", "REC", "METRONOME", "LOOP",
+        "STOP CLIPS", "TAP TEMPO", "REDO"};
     send(0xb0U | CH_BUTTONS, CC_CONTROL + at, down ? 127 : 0);
     if (!down) return;
     say(names[at]);
-    if (at == SMK37_T_FULL) {
-        full_level = !full_level;
-        say(full_level ? "FULL LEVEL ON" : "FULL LEVEL OFF");
-    } else if (at == SMK37_T_LEVELS) {
-        levels_on = !levels_on;
-        say(levels_on ? "16 LEVELS ON" : "16 LEVELS OFF");
-    }
 }
 
 /* The scanner counts the upper row first. Everything here counts pads as the
@@ -331,6 +324,17 @@ static void pad_event(unsigned id, int velocity)
         pad_note[id] = 255;
     }
     if (velocity <= 0) return;
+    if (buttons_down & BIT_OF(SMK37_GLOBE)) { /* pad 1: full level, pad 2: 16 levels */
+        buttons_used |= BIT_OF(SMK37_GLOBE);
+        if (id == 0) {
+            full_level = !full_level;
+            say(full_level ? "FULL LEVEL ON" : "FULL LEVEL OFF");
+        } else if (id == 1) {
+            levels_on = !levels_on;
+            say(levels_on ? "16 LEVELS ON" : "16 LEVELS OFF");
+        }
+        return;
+    }
     if (buttons_down & BIT_OF(SMK37_SCALE)) {
         buttons_used |= BIT_OF(SMK37_SCALE);
         if (id < SCALES) {
@@ -341,10 +345,8 @@ static void pad_event(unsigned id, int velocity)
         return;
     }
     if (page == CONTROL_PAGE) {
-        if (id != SMK37_T_SPARE) {
-            control_down |= (uint16_t)bit;
-            control_pad(id, 1);
-        }
+        control_down |= (uint16_t)bit;
+        control_pad(id, 1);
         return;
     }
     unsigned bank = smk37_pad_bank(), note = PAD_NOTE + PADS * bank + id;
@@ -600,10 +602,9 @@ uint32_t smk37_pad_color(unsigned pad, unsigned lit)
     if (pad < PADS) pad = from_scan(pad);
     if (page == CONTROL_PAGE) {
         static const uint32_t colors[SMK37_TRANSPORTS] = {
-            0x103800, 0x301800, 0x380000, 0x101018, 0x101018, 0x302800, 0x302800, 0x002830,
-            0x080808, 0x080808, 0x080808, 0x080808, 0x080808, 0x080808, 0, 0x001018};
-        if (lit || (pad == SMK37_T_FULL && full_level) || (pad == SMK37_T_LEVELS && levels_on))
-            return 0x383838U;
+            0x081c00, 0x301800, 0x302000, 0x101018, 0x101018, 0x302800, 0x302800, 0x002830,
+            0x103800, 0x380800, 0x380000, 0x080808, 0x080808, 0x080808, 0x080808, 0x001018};
+        if (lit) return 0x383838U;
         return colors[pad & 15U];
     }
     if (mpc_active()) {

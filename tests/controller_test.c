@@ -135,22 +135,26 @@ int main(int argc, char **argv)
     assert(smk37_pad_transport() && !(smk37_button_leds() & 3));
     smk37_control_event(SMK37_PAD, PAD(2), 0); expect(0x89, 38, 0);
     for (unsigned id = 0; id < SMK37_TRANSPORTS; ++id) {
-        if (id == SMK37_T_SPARE) continue;
         smk37_control_event(SMK37_PAD, PAD(id), 100); expect(0xbf, 40 + id, 127);
         smk37_control_event(SMK37_PRESSURE, PAD(id), 90); nothing();
         smk37_control_event(SMK37_PAD, PAD(id), 0); expect(0xbf, 40 + id, 0);
     }
-    smk37_control_event(SMK37_PAD, PAD(SMK37_T_SPARE), 100); nothing();
-    smk37_control_event(SMK37_PAD, PAD(SMK37_T_SPARE), 0);
-    assert(smk37_pad_color(PAD(0), 0) == 0x103800 && smk37_pad_color(PAD(SMK37_T_FULL), 0) == 0x383838);
+    assert(smk37_pad_color(PAD(SMK37_T_PLAY), 0) == 0x103800 && smk37_pad_color(PAD(SMK37_T_REC), 0) == 0x380000);
     run(50); frame(dir, "control");
-    pad_bank(); /* bank B, FULL LEVEL and 16 LEVELS still on from the loop above */
+    /* GLOBE + pad 1 and 2: FULL LEVEL and 16 LEVELS. */
+    hold(SMK37_GLOBE);
+    smk37_control_event(SMK37_PAD, PAD(0), 90); smk37_control_event(SMK37_PAD, PAD(0), 0);
+    smk37_control_event(SMK37_PAD, PAD(1), 90); smk37_control_event(SMK37_PAD, PAD(1), 0);
+    let(SMK37_GLOBE); sent_count = 0;
+    pad_bank(); /* bank B */
     assert(smk37_pad_bank() == 1);
     smk37_control_event(SMK37_PAD, PAD(3), 40); expect(0x99, 38, 31); /* 16 levels of the last pad */
     smk37_control_event(SMK37_PAD, PAD(3), 0); expect(0x89, 38, 0);
     for (unsigned i = 0; i < 4; ++i) pad_bank();
     assert(smk37_pad_transport());
-    smk37_control_event(SMK37_PAD, PAD(SMK37_T_LEVELS), 1); smk37_control_event(SMK37_PAD, PAD(SMK37_T_LEVELS), 0);
+    hold(SMK37_GLOBE);
+    smk37_control_event(SMK37_PAD, PAD(1), 90); smk37_control_event(SMK37_PAD, PAD(1), 0);
+    let(SMK37_GLOBE); sent_count = 0;
     pad_bank(); sent_count = 0;
     smk37_control_event(SMK37_PAD, PAD(0), 20); expect(0x99, 52, 127); /* full level */
     smk37_control_event(SMK37_PAD, PAD(0), 0); expect(0x89, 52, 0);
