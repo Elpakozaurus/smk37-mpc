@@ -43,6 +43,7 @@ local boundQLinks = {};
 local padMode = modePads;
 local padBankNext = 0;           -- bank whose colours are read next
 local sentPads = {};             -- [bank] = last colour data
+local watched = {};              -- track, loop and metronome as last seen
 local faderLast = {};            -- [track] = last position, for soft takeover
 local faderHeld = {};            -- [track] = true once the fader reached the volume
 local lastTap = nil;             -- time of the previous tap tempo hit
@@ -506,19 +507,40 @@ local actions = {
     [ctRight] = function() mpc.sequencer.StepForward(); end,
     [ctUndo] = function() mpc.commandManager.Undo(); notice(white, "UNDO"); end,
     [ctTap] = tapTempo,
-    [ctMetronome] = function()
-        local on = not mpc.sequencer.MetronomeEnabled.value;
-        mpc.sequencer.MetronomeEnabled.value = on;
-        notice(white, "METRONOME", on and "ON" or "OFF");
-    end,
-    [ctLoop] = function()
-        local on = not mpc.sequencer.Loop.value;
-        mpc.sequencer.Loop.value = on;
-        notice(white, "LOOP", on and "ON" or "OFF");
-    end,
+    -- Only used if the pad cannot be mapped to the MPC's own metronome control.
+    [ctMetronome] = function() mpc.sequencer.MetronomeEnabled.value = not mpc.sequencer.MetronomeEnabled.value; end,
+    [ctLoop] = function() mpc.sequencer.Loop.value = not mpc.sequencer.Loop.value; end,
     [ctStopClips] = function() mpc.clipMatrix.StopAllClips(); notice(green, "STOP", "ALL CLIPS"); end,
     [ctRedo] = function() mpc.commandManager.Redo(); notice(white, "REDO"); end,
 };
+
+-- The MPC's own metronome control switches it on and off and leaves its
+-- play/record setting alone.
+local function mapMetronome(add)
+    local surface, script = smk37mpc.mappings.controlSurface, smk37mpc.mappings.script;
+    pcall(surface.RemoveCCToControl, chButtons, ctMetronome);
+    if not add then return; end
+    pcall(script.RemoveCCToScript, chButtons, ctMetronome);
+    local ok, done = pcall(surface.AddCCToControl, chButtons, ctMetronome, "Metronome");
+    log("metronome control: " .. tostring(ok) .. " " .. tostring(done));
+    if not ok or done == false then pcall(script.AddCCToScript, chButtons, ctMetronome); end
+end
+
+-- Confirmations for what can also change on the MPC itself.
+local function watch()
+    local track = read(nil, function() return mpc.tracks.currentTrack.Index.value; end);
+    local loop = read(nil, function() return mpc.sequencer.Loop.value; end);
+    local metronome = read(nil, function() return mpc.sequencer.MetronomeEnabled.value; end);
+    if watched.loop ~= nil and loop ~= watched.loop then notice(white, "LOOP", loop and "ON" or "OFF"); end
+    if watched.metronome ~= nil and metronome ~= watched.metronome then
+        notice(white, "METRONOME", metronome and "ON" or "OFF");
+    end
+    if watched.track ~= nil and track ~= nil and track ~= watched.track then
+        local name = read("", function() return mpc.tracks.currentTrack.Name.value; end);
+        notice(white, "TRACK " .. (track + 1), name);
+    end
+    watched = { track = track, loop = loop, metronome = metronome };
+end
 
 local function mapButtons(add)
     local script = smk37mpc.mappings.script;
@@ -541,6 +563,7 @@ local function mapButtons(add)
             pcall(script.RemoveCCToScript, chKeys, ccFader + fader);
         end
     end
+    mapMetronome(add);
 end
 
 --------------------------- REQUIRED FUNCTIONS -------------------------
@@ -575,6 +598,7 @@ function smk37mpc.HandleTimer()
     update(TRANSPORT, transportData(), force);
     updatePads(force or ticks % REFRESH_TICKS < 4);
     if ticks % PING_TICKS == 0 then send(PING); end
+    watch();
     if settle > 0 then settle = settle - 1; end
 end
 
@@ -582,7 +606,7 @@ function smk37mpc.OnLoad()
     ticks, sent, qlinkSlot, qlinkSeen, boundQLinks = 0, {}, nil, {}, {};
     settle = SETTLE_TICKS;
     padMode, padBankNext, lastTap = modePads, 0, nil;
-    sentPads, faderLast, faderHeld = {}, {}, {};
+    sentPads, faderLast, faderHeld, watched = {}, {}, {}, {};
     mapButtons(true);
     mapKnobs(true);
     mapMpcPads(true);
