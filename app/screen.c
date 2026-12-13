@@ -279,7 +279,7 @@ static void describe_chord(struct model *m, uint32_t now)
         update = 1;
         released_at = 0;
     } else if (count < seen_count) {
-        released_at = now | 1U;
+        released_at = now ? now : 1U;
     }
     if (released_at && count && now - released_at >= SETTLE_MS) {
         update = 1;
@@ -325,7 +325,7 @@ static void refresh(uint32_t now)
     describe_header(&m);
     describe_chord(&m, now);
     describe_last(&m, now);
-    if (!started_at) started_at = now | 1U;
+    if (!started_at) started_at = now ? now : 1U;
     if (now - started_at >= SPLASH_MS || m.chord[0] || m.notes[0] || m.status[0]) splash_over = 1;
     m.splash = !splash_over;
     if (m.mpc != shown.mpc || m.splash != shown.splash) {

@@ -155,7 +155,7 @@ int arp_run(uint32_t now)
 {
     uint32_t us = now * 1000U, ticks = clock_ticks, fresh = ticks - clock_used;
     clock_used = ticks;
-    if (fresh) clock_seen_ms = now | 1U;
+    if (fresh) clock_seen_ms = now ? now : 1U; /* not now | 1: that can be ahead */
     unsigned per = ticks_per_step[arp.rate % ARP_RATES];
     if (arp.sync && clock_seen_ms && now - clock_seen_ms < 500U) {
         /* Follow incoming MIDI clock. */
