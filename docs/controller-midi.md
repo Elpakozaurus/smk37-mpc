@@ -26,7 +26,8 @@ numbered from 1. Button names are the ones printed on the SMK-37 Pro.
 ARP held, upper printed row under the keys: UP, DOWN, INCL, EXCL, RAND, ORDER,
 REPEAT (1-4), OCT+ (1-4 octaves), LATCH, GATE+, GATE-, TAP, SWING+, SWING-,
 TEMPO+, TEMPO-, SYNC; RATE 1/4 to 1/32T under the keys marked so. SYNC follows
-incoming MIDI clock, or the MPC tempo while its screen is shown.
+incoming MIDI clock, or the MPC tempo while its screen is shown; it is on after
+power on.
 
 GLOBE held, lower printed row: CHN 1-16 (channel of keys, wheels and pedal), SC
 C-B (scale root), RESET. PRE 1-8 do nothing.
@@ -73,7 +74,8 @@ Encoders 1-4 are the bottom Q-Link row, 5-8 the row above (or, after the
 rows/columns pad, down the left column and down the next one);
 the second knob bank the upper two. Clips mode shows two scenes of eight tracks,
 the upper pad row being the upper scene. Note repeat and the arpeggiator take the MPC's Time
-Correct value; the RATE keys override it until Time Correct changes. Faders set the volume of tracks 1-8; a fader acts
+Correct value while SYNC is on (it is after power on), and the RATE keys do
+nothing then. With SYNC off the step and the tempo are the keyboard's own. Faders set the volume of tracks 1-8; a fader acts
 once it reaches the current level. Pads are MPC pads A-D, or clips, mute and
 rec arm for the first 16 (SEQ). The transport buttons, track arrows and control
 page do what their names say.

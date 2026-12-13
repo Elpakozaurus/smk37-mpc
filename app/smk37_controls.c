@@ -214,6 +214,10 @@ static void arp_key(unsigned id)
         arp.sync = !arp.sync;
         say(arp.sync ? "SYNC ON" : "SYNC OFF");
     } else if (id >= 24 && id < 24 + ARP_RATES) {
+        if (arp_rate_locked()) { /* SYNC: Time Correct on the MPC sets the step */
+            say_pair("RATE FROM MPC ", arp_rate_name(arp_step_rate()));
+            return;
+        }
         arp.rate = (uint8_t)(id - 24);
         say_pair("RATE ", arp_rate_name(arp.rate));
     }

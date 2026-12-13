@@ -294,17 +294,26 @@ int main(int argc, char **argv)
     sysex(127, "", 0);
     run(100);
     assert(smk37_pad_color(PAD(0), 0) == 0x040804);
-    /* Time Correct from the MPC sets the arpeggiator rate on each change. */
+    /* SYNC (on after power on): Time Correct sets the step, the RATE keys do not. */
+    assert(arp.sync);
     arp.rate = 0;
     sysex(4, "\x00\x00\x0a\x08", 4); run(20); /* 1/8T */
-    assert(arp.rate == 3);
-    arp.rate = 6; /* picked on the keys: kept until Time Correct changes */
-    sysex(4, "\x00\x00\x0a\x08", 4); run(20);
-    assert(arp.rate == 6);
+    assert(arp_rate_locked() && arp_step_rate() == 3 && arp.rate == 0);
+    modified(SMK37_ARP, 30); /* RATE 1/32 key */
+    assert(arp_step_rate() == 3 && arp.rate == 0);
     sysex(4, "\x00\x00\x0a\x0c", 4); run(20); /* 1/8 */
-    assert(arp.rate == 2);
-    sysex(4, "\x00\x00\x0a\x00", 4); run(20); /* off */
-    assert(arp.rate == 2);
+    assert(arp_step_rate() == 2);
+    sysex(4, "\x00\x00\x0a\x30", 4); run(20); /* 1/2 has no rate: keep 1/8 */
+    assert(arp_step_rate() == 2);
+    /* SYNC off: the keyboard's own rate, whatever the MPC says. */
+    modified(SMK37_ARP, 16);
+    assert(!arp.sync && !arp_rate_locked() && arp_step_rate() == 0);
+    modified(SMK37_ARP, 30);
+    assert(arp.rate == 6 && arp_step_rate() == 6);
+    modified(SMK37_ARP, 16);
+    assert(arp_step_rate() == 2);
+    sysex(4, "\x00\x00\x0a\x00", 4); run(20); /* Time Correct off */
+    assert(!arp_rate_locked() && arp_step_rate() == 6);
     sysex(127, "", 0); run(20);
     sent_count = 0;
     puts("controller: all checks passed");

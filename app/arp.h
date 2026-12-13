@@ -23,9 +23,13 @@ void arp_clear(void);
 void arp_set_latch(unsigned on);
 /* MPC tempo x10 while its screen protocol runs, else 0. */
 void arp_host_tempo(unsigned bpm10);
-/* MPC Time Correct as 24 PPQN ticks, 0 while unknown or off. A change picks
- * the matching rate; the RATE keys may then override it until the next one. */
+/* MPC Time Correct as 24 PPQN ticks, 0 while unknown or off. With SYNC on it
+ * sets the step and arp.rate is not used; a value with no matching rate keeps
+ * the last one that had it. */
 void arp_host_rate(unsigned ticks);
+/* The rate in use: the MPC's while arp_rate_locked(), else arp.rate. */
+unsigned arp_step_rate(void);
+int arp_rate_locked(void);
 void arp_midi_clock(void); /* one incoming 0xF8, any task */
 /* Returns 1 on the passes where a new step starts (note repeat follows it). */
 int arp_run(uint32_t now);
