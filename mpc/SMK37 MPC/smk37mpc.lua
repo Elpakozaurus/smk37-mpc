@@ -36,6 +36,7 @@ local qlinkSeen = {};            -- [index] = last "name \0 value"
 local settle = SETTLE_TICKS;
 local qlinkColumns, qlinkToggled = false, nil;
 local globeHeld = false;
+local followRow = 0;             -- our clip rows below the top of the MPC's window
 local boundQLinks = {};
 local padMode = modePads;
 local padBankNext = 0;           -- bank whose colours are read next
@@ -191,6 +192,8 @@ local function showClipWindow(show)
             a.SetColumns(8);
             a.SetRows(2);
             a.SetLabel("SMK-37");
+            followRow = 0;
+            pcall(function() a.SetFollowOffsetY(0); end);
             a.Show();
         else
             a.Hide();
@@ -389,17 +392,41 @@ local function selectTrack(forward)
     end);
 end
 
+-- The MPC's window on the clip matrix stops scrolling before our two rows reach
+-- its last ones, so from there on our rows move down inside that window.
+local function moveRow(down)
+    local screen = mpc.clipMatrixAperture;
+    local canScroll = read(true, function()
+        local flag = screen.CanMoveDown;
+        if type(flag) == "boolean" then return flag; end
+        if type(flag) == "function" then return flag(); end
+        return flag.value;
+    end) ~= false;
+    local height = read(8, function() return screen.GetRows(); end);
+    if down and not canScroll then
+        followRow = math.min(followRow + 1, math.max(height - 2, 0));
+    elseif not down and followRow > 0 then
+        followRow = followRow - 1;
+    else
+        screen[down and "MoveDown" or "MoveUp"](1);
+        return;
+    end
+    aperture().SetFollowOffsetY(followRow);
+end
+
 -- < and > pick tracks. In clips mode they move the frame on the clip matrix
 -- instead: sideways, or up and down while GLOBE is held.
 local function arrow(forward)
     if padMode ~= modeClips then return selectTrack(forward); end
-    local move;
-    if globeHeld then move = forward and "MoveDown" or "MoveUp";
-    else move = forward and "MoveRight" or "MoveLeft"; end
-    -- Move the MPC's own window, as the Launchpad script does; ours follows it.
-    local ok, err = pcall(function() mpc.clipMatrixAperture[move](1); end);
-    if not ok then ok, err = pcall(function() aperture()[move](1); end); end
-    log("clip frame " .. move .. (ok and "" or " failed: " .. tostring(err)));
+    local ok, err = pcall(function()
+        if globeHeld then
+            moveRow(forward);
+        else
+            mpc.clipMatrixAperture[forward and "MoveRight" or "MoveLeft"](1);
+        end
+    end);
+    log("clip frame " .. (globeHeld and "row" or "column") .. (forward and " +1" or " -1")
+        .. ", offset " .. followRow .. (ok and "" or " failed: " .. tostring(err)));
 end
 
 local function tapTempo()
