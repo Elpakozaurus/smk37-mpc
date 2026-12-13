@@ -212,6 +212,18 @@ int main(int argc, char **argv)
     smk37_control_event(SMK37_BUTTON, SMK37_SEQ, 0); sent_count = 0;
     smk37_control_event(SMK37_BUTTON, SMK37_SEQ, 1); expect(0xbf, 35, 127);
     smk37_control_event(SMK37_BUTTON, SMK37_SEQ, 0); expect(0xbf, 35, 0);
+    /* With the MPC there, picking a pad bank asks it for the ordinary pads. */
+    sysex(0, "", 0); run(50); sent_count = 0;
+    for (unsigned turn = 0; turn < 4; ++turn) { /* all four, so the bank ends where it was */
+        smk37_control_event(SMK37_BUTTON, SMK37_KNOB_BANK, 1);
+        sent_count = 0;
+        smk37_control_event(SMK37_BUTTON, SMK37_FADER_BANK, 1);
+        assert(sent_count == 2 && sent[1][1] == 68 && sent[1][2] == 127);
+        smk37_control_event(SMK37_BUTTON, SMK37_FADER_BANK, 0);
+        smk37_control_event(SMK37_BUTTON, SMK37_KNOB_BANK, 0);
+        sent_count = 0;
+    }
+    sysex(MPC_BYE, "", 0); run(50); sent_count = 0;
     hold(SMK37_GLOBE); key(16, 90); expect(0xbf, 60, 127); key(16, 0);
     key(23, 90); expect(0xbf, 67, 127); key(23, 0); nothing(); let(SMK37_GLOBE);
     tap(SMK37_BT); assert(bluetooth == 0 && !strcmp(status(), "BLUETOOTH OFF"));

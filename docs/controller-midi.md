@@ -70,6 +70,7 @@ level and GLOBE + pad 2 toggles 16 levels, on any pad page.
 | Buttons | CC 20 + button number, 127 down and 0 up | 16 |
 | Control page pads, FX, SEQ PLAY, SEQ REC | CC 40-55, 127 down and 0 up | 16 |
 | GLOBE + PRE 1-8 | CC 60-67, 127 | 16 |
+| Pad bank picked, MPC connected | CC 68, 127: leave the SEQ mode, SEQ returns to it | 16 |
 
 Button numbers, the panel read left to right: 0 KNOB BANK, 1 FADER BANK, 2 <,
 3 >, 4 OCT-, 5 OCT+, 6 ARP, 7 NOTE REPEAT, 8 SCALE, 9 CHORD, 10 GLOBE, 11 BT,

@@ -11,7 +11,7 @@ enum { KEYS = 37, PADS = 16, BANKS = 4, OCTAVES = 3, QUEUE = 256, PORTS = 3, VOI
 /* PAD BANK walks the pages: A, control, B, C, D. */
 /* Zero based MIDI channels. */
 enum { CH_PADS = 9, CH_BUTTONS = 15 };
-enum { CC_MOD = 1, CC_FADER = 20, CC_BUTTON = 20, CC_CONTROL = 40, CC_TRACK = 60, CC_SUSTAIN = 64,
+enum { CC_MOD = 1, CC_FADER = 20, CC_BUTTON = 20, CC_CONTROL = 40, CC_TRACK = 60, CC_TO_PADS = 68, CC_SUSTAIN = 64,
        CC_ENCODER = 70, PAD_NOTE = 36, KEY_LOW = 48 };
 #define BIT_OF(x) (1UL << (x))
 
@@ -435,7 +435,8 @@ static void button(unsigned id, int down)
      * next press moves on to another one. */
     if (id == SMK37_SEQ && down && control_page) {
         control_page = 0;
-        return;
+        /* A bank switch may have left the mode already: then ask for it back. */
+        if (!(mpc_active() && mpc_state()->pad_mode == MPC_MODE_PADS)) return;
     }
     send(0xb0U | CH_BUTTONS, CC_BUTTON + id, down ? 127 : 0);
     const uint32_t banks = BIT_OF(SMK37_KNOB_BANK) | BIT_OF(SMK37_FADER_BANK);
@@ -451,6 +452,8 @@ static void button(unsigned id, int down)
             buttons_used |= banks;
             pad_page = (uint8_t)((pad_page + 1U) % BANKS);
             control_page = 0;
+            /* Picking a bank also leaves a SEQ mode; SEQ brings it back. */
+            if (mpc_active()) send(0xb0U | CH_BUTTONS, CC_TO_PADS, 127);
             say(pages[pad_page]);
         } else if (id == SMK37_CHORD) {
             chord_count = 0;

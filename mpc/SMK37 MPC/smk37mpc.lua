@@ -21,6 +21,7 @@ local chKeys, chPads, chButtons = 0, 9, 15;
 local ccPrev, ccNext, ccPlay, ccStop, ccRec = 22, 23, 32, 33, 34;
 local ccPadMode, ccPlayStart, ccOverdub = 35, 36, 37;
 local ccGlobe = 30;
+local ccToPads = 68;  -- a pad bank was picked on the keyboard
 local ccTrack = 60;   -- GLOBE + PRE 1-8: 60..67
 -- Pads of the keyboard's control page: lower row, then upper row.
 local ctPlayStart, ctStop, ctOverdub, ctBack, ctForward, ctLeft, ctRight, ctUndo = 40, 41, 42, 43, 44, 45, 46, 47;
@@ -43,6 +44,7 @@ local globeHeld = false;
 local followRow = 0;             -- our clip rows below the top of the MPC's window
 local boundQLinks = {};
 local padMode = modePads;
+local returnMode;               -- the mode a pad bank switch left, for SEQ to restore
 local padBankNext = 0;           -- bank whose colours are read next
 local sentPads = {};             -- [bank] = last colour data
 local watched = {};              -- track, loop and metronome as last seen
@@ -398,6 +400,11 @@ local modeTitles = {
 -- SEQ only picks a mode; it takes effect once the presses stop, so that a burst
 -- of them does not remap the pads over and over (the MPC has crashed on it).
 local function cyclePadMode(step)
+    if returnMode then
+        wantedMode, wantedTick, returnMode = returnMode, ticks, nil;
+        notice(table.unpack(modeTitles[wantedMode]));
+        return;
+    end
     local at, mode = 1, nil;
     for i, m in ipairs(modeOrder) do
         if m == (wantedMode or padMode) then at = i; end
@@ -408,6 +415,13 @@ local function cyclePadMode(step)
     until (mode ~= modeClips and mode ~= modeStop and mode ~= modeScenes) or clipsAvailable();
     wantedMode, wantedTick = mode, ticks;
     notice(table.unpack(modeTitles[mode]));
+end
+
+local function toPads()
+    local mode = wantedMode or padMode;
+    if mode ~= modePads then
+        returnMode, wantedMode, wantedTick = mode, modePads, ticks;
+    end
 end
 
 local function applyPadMode()
@@ -595,6 +609,7 @@ local actions = {
     [ccStop] = function() mpc.sequencer.Stop(); end,
     [ccRec] = function() mpc.sequencer.Record(); end,
     [ccPadMode] = function() cyclePadMode(1); end,
+    [ccToPads] = toPads,
     [ccPlayStart] = function() mpc.sequencer.PlayStart(); end,
     [ccOverdub] = function() mpc.sequencer.Overdub(); end,
     [ctPlayStart] = function() mpc.sequencer.PlayStart(); end,
@@ -752,6 +767,7 @@ function smk37mpc.OnLoad()
     ticks, sent, qlinkSlot, qlinkSeen, boundQLinks = 0, {}, nil, {}, {};
     settle = SETTLE_TICKS;
     padMode, padBankNext, lastTap = modePads, 0, nil;
+    returnMode, wantedMode = nil, nil;
     knobSent, knobNext, knobLogged = {}, 0, false;
     windowShape = nil;
     sentPads, faderLast, faderHeld, watched = {}, {}, {}, {};
