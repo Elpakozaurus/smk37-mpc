@@ -209,8 +209,15 @@ int main(int argc, char **argv)
     assert(ble_count == 600);
     nothing();
     busy = 0;
-    ports = 1U << FM1_MIDI_USB;
     run(20);
+    sent_count = 0;
+
+    /* While the MPC talks over the cable, nothing goes out by Bluetooth. */
+    mpc_cable_heard(); run(50);
+    ble_count = 0; key(12, 1); key(12, 0); assert(!ble_count && sent_count == 2);
+    run(MPC_CABLE_MS + 100); sent_count = 0;
+    ble_count = 0; key(12, 1); key(12, 0); assert(ble_count == 2);
+    ports = 1U << FM1_MIDI_USB;
     sent_count = 0;
 
     /* SCALE: keys snap to C major; a pad picks the scale, GLOBE the root. */

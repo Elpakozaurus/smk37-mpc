@@ -45,6 +45,9 @@ scale's triad while SCALE is on.
 | Lower row, as printed | play start, stop (the pause symbol), overdub, one bar back, one bar forward, fine step back, fine step forward, undo |
 | Upper row | play, Q-Link rows/columns, record, metronome, loop, stop all clips, tap tempo, redo |
 
+While the MPC talks to the keyboard over the USB cable, keys, pads and controls
+are not sent over Bluetooth as well; three seconds after it stops, they are.
+
 In clips mode < and > move the clip matrix frame one scene up or down, and one
 track sideways while GLOBE is held; otherwise they select the previous or next
 track.

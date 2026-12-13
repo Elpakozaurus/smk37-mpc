@@ -62,6 +62,8 @@ static void send(unsigned message, unsigned a, unsigned b)
     queue[head].bytes[2] = (uint8_t)(b & 127U);
     queue[head].length = (message & 0xf0U) == 0xd0U ? 2 : 3;
     queue[head].ports = (uint8_t)fm1_midi_ready_ports();
+    /* The MPC would get everything twice over cable and Bluetooth together. */
+    if (mpc_cable()) queue[head].ports &= (uint8_t)~(1U << FM1_MIDI_BLE);
     head = next;
     flush();
 }

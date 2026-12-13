@@ -39,6 +39,7 @@ static void barrier(void)
 void fm1_app_sysex(const uint8_t *m, size_t n)
 {
     if (mpc_receive(m, n)) {
+        if (fm1_midi_input_source() == FM1_MIDI_USB) mpc_cable_heard();
         fm1_control_request();
         return;
     }

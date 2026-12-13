@@ -9,7 +9,9 @@ static struct { uint8_t length, bytes[MPC_MESSAGE_MAX]; } queue[QUEUE];
 static volatile unsigned head, tail;
 static struct mpc_view view;
 static unsigned active;
-static uint32_t last_seen;
+static uint32_t last_seen, cable_seen;
+static volatile unsigned cable_frames;
+static unsigned cable_counted, cable;
 
 static void barrier(void)
 {
@@ -115,14 +117,24 @@ int mpc_poll(uint32_t now)
         tail = (at + 1U) % QUEUE;
     }
     if (active && now - last_seen >= MPC_TIMEOUT_MS) active = 0;
+    if (cable_counted != cable_frames) {
+        cable_counted = cable_frames;
+        cable = 1;
+        cable_seen = now;
+    } else if (cable && now - cable_seen >= MPC_CABLE_MS) {
+        cable = 0;
+    }
     return (int)active;
 }
 
 const struct mpc_view *mpc_state(void) { return &view; }
 int mpc_active(void) { return (int)active; }
+void mpc_cable_heard(void) { ++cable_frames; }
+int mpc_cable(void) { return (int)cable; }
 
 void mpc_reset(void)
 {
-    head = tail = active = 0;
+    head = tail = active = cable = 0;
+    cable_counted = cable_frames;
     memset(&view, 0, sizeof view);
 }

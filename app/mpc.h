@@ -11,7 +11,7 @@ enum { MPC_MODE_PADS, MPC_MODE_CLIPS, MPC_MODE_MUTE, MPC_MODE_ARM, MPC_MODE_SOLO
 enum { MPC_PLAYING = 1, MPC_RECORDING = 2, MPC_OVERDUB = 4, MPC_LOOP = 8 };
 /* Screen regions that are redrawn independently. */
 enum { MPC_AREA_TRACK, MPC_AREA_PARAM, MPC_AREA_MIXER, MPC_AREA_TRANSPORT, MPC_AREA_PADS, MPC_AREA_NOTICE, MPC_AREA_KNOBS, MPC_AREAS };
-enum { MPC_MESSAGE_MAX = 64, MPC_TIMEOUT_MS = 5000 };
+enum { MPC_MESSAGE_MAX = 64, MPC_TIMEOUT_MS = 5000, MPC_CABLE_MS = 3000 };
 
 struct mpc_view {
     uint16_t number, color, bpm10;
@@ -34,4 +34,8 @@ const struct mpc_view *mpc_state(void);
 /* Whether the last mpc_poll() left the MPC screen shown. */
 int mpc_active(void);
 void mpc_reset(void);
+/* MIDI routing task: a protocol frame came in over the USB cable. */
+void mpc_cable_heard(void);
+/* Whether the MPC has been talking over the cable within MPC_CABLE_MS. */
+int mpc_cable(void);
 #endif
