@@ -48,7 +48,10 @@ static const struct { char letter; uint8_t shape[5]; } lower[] = {
     {'d', {0x38, 0x44, 0x44, 0x48, 0x7f}}, {'g', {0x0c, 0x52, 0x52, 0x52, 0x3e}},
     {'i', {0x00, 0x44, 0x7d, 0x40, 0x00}}, {'j', {0x20, 0x40, 0x44, 0x3d, 0x00}},
     {'m', {0x7c, 0x04, 0x18, 0x04, 0x78}}, {'s', {0x48, 0x54, 0x54, 0x54, 0x20}},
-    {'u', {0x3c, 0x40, 0x40, 0x20, 0x7c}}};
+    {'u', {0x3c, 0x40, 0x40, 0x20, 0x7c}}, {'f', {0x08, 0x7e, 0x09, 0x01, 0x02}},
+    {'k', {0x7f, 0x10, 0x28, 0x44, 0x00}}, {'l', {0x00, 0x41, 0x7f, 0x40, 0x00}},
+    {'o', {0x38, 0x44, 0x44, 0x44, 0x38}}, {'p', {0x7c, 0x14, 0x14, 0x14, 0x08}},
+    {'r', {0x7c, 0x08, 0x04, 0x04, 0x08}}, {'y', {0x0c, 0x50, 0x50, 0x50, 0x3c}}};
 
 /* Everything on the screen; a changed part repaints its rows. */
 struct model {
@@ -150,7 +153,11 @@ static void draw_local(void)
     text(128, 10, shown.flags, 1, AMBER);
     fill(0, 28, 240, 1, PANEL);
     if (shown.chord[0]) music(62, shown.chord, 8, TEXT);
-    else if (!shown.notes[0]) big(78, "SMK37", 5, DIM);
+    else if (!shown.notes[0]) { /* nothing played: the title */
+        music(58, "SMK-37", 6, TEXT);
+        music(116, "for MPC", 4, ACCENT);
+        music(160, "by Elpako", 2, DIM);
+    }
     music(150, shown.notes, 2, ACCENT);
     fill(0, 196, 240, 44, PANEL);
     big(210, shown.status, 2, TEXT);
@@ -174,14 +181,17 @@ static void draw_mpc(void)
         music(74, shown.chord, 6, TEXT);
         music(128, shown.notes, 2, ACCENT);
     } else {
-        /* A setting changed on the keyboard shows over the parameter. */
-        if (shown.status[0]) big(128, shown.status, 2, AMBER);
         text(8, 72, m->param, 2, ACCENT);
         text(8, 104, m->value, strlen(m->value) > 9 ? 3 : 4, TEXT);
     }
-    text(8, 160, "VOL", 1, DIM);
-    text(38, 158, m->volume, 2, TEXT);
-    text(8, 184, m->preset, 1, DIM);
+    if (shown.status[0]) {
+        /* A setting changed on the keyboard takes the mixer's place. */
+        big(170, shown.status, 2, AMBER);
+    } else {
+        text(8, 160, "VOL", 1, DIM);
+        text(38, 158, m->volume, 2, TEXT);
+        text(8, 184, m->preset, 1, DIM);
+    }
     fill(0, 202, 240, 38, PANEL);
     unsigned playing = m->flags & MPC_PLAYING;
     text(8, 214, playing ? "PLAY" : "STOP", 2, playing ? GREEN : DIM);
@@ -289,6 +299,11 @@ static void describe_chord(struct model *m, uint32_t now)
         }
         memset(m->chord, 0, sizeof m->chord);
         (void)chord_name(held, count, m->chord);
+        /* A note or two without a chord name is shown as large as one. */
+        if (!m->chord[0] && strlen(m->notes) < sizeof m->chord) {
+            memcpy(m->chord, m->notes, strlen(m->notes));
+            memset(m->notes, 0, sizeof m->notes);
+        }
     } else if (!count && now - silent_at >= CHORD_HOLD_MS) {
         memset(m->chord, 0, sizeof m->chord);
         memset(m->notes, 0, sizeof m->notes);
@@ -307,7 +322,7 @@ static void refresh(uint32_t now)
         dirty = (1U << BANDS) - 1U;
     } else if (m.mpc) {
         const struct mpc_view *v = mpc_state();
-        if (strcmp(m.status, shown.status)) mark(62, 90);
+        if (strcmp(m.status, shown.status)) mark(152, 50);
         if (strcmp(m.header, shown.header) || v->revision[MPC_AREA_TRACK] != remote.revision[MPC_AREA_TRACK])
             mark(0, 62);
         if (v->revision[MPC_AREA_PARAM] != remote.revision[MPC_AREA_PARAM] ||
