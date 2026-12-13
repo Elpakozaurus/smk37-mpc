@@ -248,6 +248,10 @@ local function clipColour(pad)
     end);
 end
 
+-- Red, green, blue as sent: a muted track and a track not soloed. Lower values
+-- hardly show on the keyboard's pads.
+local paleMute, paleSolo = "\16\12\0", "\0\7\20";
+
 -- As on the Launchpad: one colour per mode, pale where it is off. A muted track
 -- is the pale one in mute mode.
 local function trackColour(index)
@@ -255,8 +259,14 @@ local function trackColour(index)
     if padMode == modeStop then return rgb(0x00FF00, 1); end
     return read("\0\0\0", function()
         local t = mpc.tracks.normalTracks[index];
-        if padMode == modeMute then return rgb(0xFFC000, t.Mute.value and 10 or 1); end
-        if padMode == modeSolo then return rgb(0x0050FF, t.Solo.value and 1 or 8); end
+        if padMode == modeMute then
+            if t.Mute.value then return paleMute; end
+            return rgb(0xFFC000, 1);
+        end
+        if padMode == modeSolo then
+            if t.Solo.value then return rgb(0x0050FF, 1); end
+            return paleSolo;
+        end
         return rgb(0xFF0000, t.RecArm.value and 1 or 10);
     end);
 end
