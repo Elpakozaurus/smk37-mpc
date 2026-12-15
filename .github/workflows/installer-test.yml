@@ -1,0 +1,98 @@
+name: Test the SMK37 MPC installers
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['installer/**', 'docs/**', 'tools/make_package.py', 'mpc/**', '.github/workflows/installer-test.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the package (the page of tools/flasher.html stands in for the firmware page)
+        run: |
+          python3 tools/make_package.py tools/flasher.html out
+          ls -l out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package
+          path: out/SMK37-MPC-1.0-Setup.zip
+
+  windows:
+    needs: package
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: package
+          path: dl
+      - name: Unpack
+        shell: powershell
+        run: |
+          Expand-Archive dl\SMK37-MPC-1.0-Setup.zip pkg
+          Get-ChildItem -Recurse pkg | Select-Object -First 40 FullName
+      - name: Check the script and copy to a folder
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $script = (Get-ChildItem pkg -Recurse -Filter Install-SMK37-MPC.ps1).FullName
+          $errors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile($script, [ref]$null, [ref]$errors)
+          if ($errors) { $errors | ForEach-Object { Write-Host $_ }; throw 'syntax errors' }
+          $target = Join-Path $env:RUNNER_TEMP 'target'
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script -LocalTo $target
+          if ($LASTEXITCODE -ne 0) { throw "exit $LASTEXITCODE" }
+          foreach ($f in 'smk37mpc.ini', 'smk37mpc.lua') {
+            $a = (Get-FileHash (Join-Path $target "SMK37 MPC\$f")).Hash
+            $b = (Get-FileHash (Join-Path (Split-Path $script -Parent | Split-Path -Parent) "Profile\SMK37 MPC\$f")).Hash
+            if ($a -ne $b) { throw "$f differs" }
+          }
+          Write-Host 'copy ok'
+      - name: Menu, install, uninstall (through the .cmd launcher)
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $cmd = (Get-ChildItem pkg -Recurse -Filter 'Install SMK37 MPC.cmd').FullName
+          $dest = 'C:\ProgramData\Akai\MPC 3\Devices\SMK37 MPC'
+          $input1 = "1`r`n`r`n5`r`n"
+          [IO.File]::WriteAllText("$env:RUNNER_TEMP\in1.txt", $input1)
+          & cmd.exe /c "`"$cmd`" < `"$env:RUNNER_TEMP\in1.txt`"" | Out-Host
+          if (-not (Test-Path (Join-Path $dest 'smk37mpc.lua'))) { throw 'not installed' }
+          [IO.File]::WriteAllText("$env:RUNNER_TEMP\in2.txt", "4`r`ny`r`n`r`n5`r`n")
+          & cmd.exe /c "`"$cmd`" < `"$env:RUNNER_TEMP\in2.txt`"" | Out-Host
+          if (Test-Path $dest) { throw 'not removed' }
+          Write-Host 'install and uninstall ok'
+      - name: Network install without a device (must fail politely)
+        shell: powershell
+        run: |
+          $cmd = (Get-ChildItem pkg -Recurse -Filter 'Install SMK37 MPC.cmd').FullName
+          [IO.File]::WriteAllText("$env:RUNNER_TEMP\in3.txt", "2`r`n127.0.0.1`r`n`r`n5`r`n")
+          & cmd.exe /c "`"$cmd`" < `"$env:RUNNER_TEMP\in3.txt`"" | Out-Host
+
+  mac:
+    needs: package
+    runs-on: macos-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: package
+          path: dl
+      - name: Unpack, install into a temporary home, uninstall
+        run: |
+          set -e
+          unzip -q dl/SMK37-MPC-1.0-Setup.zip -d pkg
+          tool="pkg/SMK37-MPC-1.0/Mac/Install SMK37 MPC.command"
+          test -x "$tool"
+          bash -n "$tool"
+          home="$RUNNER_TEMP/home"
+          printf '1\n\n5\n' | HOME="$home" "$tool"
+          test -f "$home/Library/Application Support/Akai/MPC 3/Devices/SMK37 MPC/smk37mpc.lua"
+          cmp "$home/Library/Application Support/Akai/MPC 3/Devices/SMK37 MPC/smk37mpc.lua" "pkg/SMK37-MPC-1.0/Profile/SMK37 MPC/smk37mpc.lua"
+          printf '4\nд\n\n5\n' | HOME="$home" "$tool"
+          test ! -e "$home/Library/Application Support/Akai/MPC 3/Devices/SMK37 MPC"
+          echo ok
