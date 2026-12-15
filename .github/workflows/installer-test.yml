@@ -1,4 +1,5 @@
 name: Test the SMK37 MPC installers
+# The Mac installer is tested by hand: GitHub gave this private repository no macOS runner.
 
 on:
   workflow_dispatch:
@@ -76,26 +77,3 @@ jobs:
           $p = Start-Process cmd.exe -ArgumentList "/c `"`"$cmd`" < `"$env:RUNNER_TEMP\in.txt`"`"" -PassThru -NoNewWindow -RedirectStandardOutput "$env:RUNNER_TEMP\out.txt"
           if (-not $p.WaitForExit(60000)) { $p.Kill(); Write-Host 'menu did not read the input file in 60 s' }
           Get-Content "$env:RUNNER_TEMP\out.txt" -ErrorAction SilentlyContinue | Out-Host
-  mac:
-    needs: package
-    runs-on: macos-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: package
-          path: dl
-      - name: Unpack, install into a temporary home, uninstall
-        run: |
-          set -e
-          unzip -q dl/SMK37-MPC-1.0-Setup.zip -d pkg
-          tool="pkg/SMK37-MPC-1.0/Mac/Install SMK37 MPC.command"
-          test -x "$tool"
-          bash -n "$tool"
-          home="$RUNNER_TEMP/home"
-          printf '1\n\n5\n' | HOME="$home" "$tool"
-          test -f "$home/Library/Application Support/Akai/MPC 3/Devices/SMK37 MPC/smk37mpc.lua"
-          cmp "$home/Library/Application Support/Akai/MPC 3/Devices/SMK37 MPC/smk37mpc.lua" "pkg/SMK37-MPC-1.0/Profile/SMK37 MPC/smk37mpc.lua"
-          printf '4\nд\n\n5\n' | HOME="$home" "$tool"
-          test ! -e "$home/Library/Application Support/Akai/MPC 3/Devices/SMK37 MPC"
-          echo ok
