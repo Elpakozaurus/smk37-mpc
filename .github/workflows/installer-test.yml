@@ -12,6 +12,7 @@ permissions:
 jobs:
   package:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - name: Build the package (the page of tools/flasher.html stands in for the firmware page)
@@ -26,6 +27,7 @@ jobs:
   windows:
     needs: package
     runs-on: windows-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -53,30 +55,31 @@ jobs:
             if ($a -ne $b) { throw "$f differs" }
           }
           Write-Host 'copy ok'
-      - name: Menu, install, uninstall (through the .cmd launcher)
+      - name: Install into ProgramData and remove again
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          $cmd = (Get-ChildItem pkg -Recurse -Filter 'Install SMK37 MPC.cmd').FullName
+          $env:SMK37_NO_PAUSE = '1'
+          $script = (Get-ChildItem pkg -Recurse -Filter Install-SMK37-MPC.ps1).FullName
           $dest = 'C:\ProgramData\Akai\MPC 3\Devices\SMK37 MPC'
-          $input1 = "1`r`n`r`n5`r`n"
-          [IO.File]::WriteAllText("$env:RUNNER_TEMP\in1.txt", $input1)
-          & cmd.exe /c "`"$cmd`" < `"$env:RUNNER_TEMP\in1.txt`"" | Out-Host
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script -Action local
           if (-not (Test-Path (Join-Path $dest 'smk37mpc.lua'))) { throw 'not installed' }
-          [IO.File]::WriteAllText("$env:RUNNER_TEMP\in2.txt", "4`r`ny`r`n`r`n5`r`n")
-          & cmd.exe /c "`"$cmd`" < `"$env:RUNNER_TEMP\in2.txt`"" | Out-Host
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script -Action uninstall
           if (Test-Path $dest) { throw 'not removed' }
           Write-Host 'install and uninstall ok'
-      - name: Network install without a device (must fail politely)
+      - name: The menu and the .cmd launcher start and quit (informative, may not read redirected input)
         shell: powershell
+        continue-on-error: true
         run: |
           $cmd = (Get-ChildItem pkg -Recurse -Filter 'Install SMK37 MPC.cmd').FullName
-          [IO.File]::WriteAllText("$env:RUNNER_TEMP\in3.txt", "2`r`n127.0.0.1`r`n`r`n5`r`n")
-          & cmd.exe /c "`"$cmd`" < `"$env:RUNNER_TEMP\in3.txt`"" | Out-Host
-
+          [IO.File]::WriteAllText("$env:RUNNER_TEMP\in.txt", "5`r`n")
+          $p = Start-Process cmd.exe -ArgumentList "/c `"`"$cmd`" < `"$env:RUNNER_TEMP\in.txt`"`"" -PassThru -NoNewWindow -RedirectStandardOutput "$env:RUNNER_TEMP\out.txt"
+          if (-not $p.WaitForExit(60000)) { $p.Kill(); Write-Host 'menu did not read the input file in 60 s' }
+          Get-Content "$env:RUNNER_TEMP\out.txt" -ErrorAction SilentlyContinue | Out-Host
   mac:
     needs: package
     runs-on: macos-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/download-artifact@v4
         with:

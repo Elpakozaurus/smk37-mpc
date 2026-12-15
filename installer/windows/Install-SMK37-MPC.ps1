@@ -2,9 +2,9 @@
 # Запускается двойным щелчком по "Install SMK37 MPC.cmd". Ничего не перезапускает
 # и не отправляет в интернет.
 #
-# Для проверки без меню:
+# Для проверки без меню (SMK37_NO_PAUSE=1 отключает вопросы и паузы):
 #   -LocalTo ПАПКА      скопировать профиль в папку
-#   -Action local       установить в MPC на этом компьютере (так себя вызывает
+#   -Action local       (SMK37_NO_PAUSE=1: без пауз) установить в MPC на этом компьютере (так себя вызывает
 #                       повторный запуск с правами администратора)
 param(
     [string]$Action = "",
@@ -21,8 +21,10 @@ $Src = Join-Path $Root "Profile\$Name"
 $Files = @("smk37mpc.ini", "smk37mpc.lua")
 $Devices = Join-Path ([Environment]::GetFolderPath("CommonApplicationData")) "Akai\MPC 3\Devices"
 $Dry = ($env:SMK37_DRY_RUN -eq "1")
+$Quiet = ($env:SMK37_NO_PAUSE -eq "1")   # для проверок: без вопросов и пауз
 
 function Say([string]$text = "") { Write-Host $text }
+function Wait-Enter([string]$text) { if (-not $Quiet) { Read-Host $text | Out-Null } }
 function Rule { Write-Host ""; Write-Host ("-" * 60) }
 
 function Test-Source {
@@ -106,7 +108,7 @@ function Uninstall-Local {
     Rule
     $dest = Join-Path $Devices $Name
     if (-not (Test-Path -LiteralPath $dest)) { Say "Профиль в $dest не найден."; return }
-    $a = Read-Host "Удалить папку `"$dest`"? [д/Н]"
+    $a = if ($Quiet) { "y" } else { Read-Host "Удалить папку `"$dest`"? [д/Н]" }
     if ($a -match '^(д|Д|y|Y)') {
         try { Remove-Item -LiteralPath $dest -Recurse -Force; Say "Удалено." }
         catch { Say "Не удалось удалить (возможно, нужны права администратора): $($_.Exception.Message)" }
@@ -284,7 +286,11 @@ if ($LocalTo) {
 }
 if ($Action -eq "local") {
     Install-Local
-    Read-Host "`nНажмите Enter, чтобы закрыть" | Out-Null
+    Wait-Enter "`nНажмите Enter, чтобы закрыть"
+    exit 0
+}
+if ($Action -eq "uninstall") {
+    Uninstall-Local
     exit 0
 }
 
@@ -300,10 +306,10 @@ while ($true) {
     Say " 5  Выход"
     $choice = Read-Host "`nВыберите пункт [1-5]"
     switch ($choice) {
-        "1" { Install-Local;   Read-Host "`nНажмите Enter, чтобы вернуться в меню" | Out-Null }
-        "2" { Install-Network; Read-Host "`nНажмите Enter, чтобы вернуться в меню" | Out-Null }
-        "3" { Start-Flasher;   Read-Host "`nНажмите Enter, чтобы вернуться в меню" | Out-Null }
-        "4" { Uninstall-Local; Read-Host "`nНажмите Enter, чтобы вернуться в меню" | Out-Null }
+        "1" { Install-Local;   Wait-Enter "`nНажмите Enter, чтобы вернуться в меню" }
+        "2" { Install-Network; Wait-Enter "`nНажмите Enter, чтобы вернуться в меню" }
+        "3" { Start-Flasher;   Wait-Enter "`nНажмите Enter, чтобы вернуться в меню" }
+        "4" { Uninstall-Local; Wait-Enter "`nНажмите Enter, чтобы вернуться в меню" }
         "5" { exit 0 }
         default { Say "Нужна цифра от 1 до 5." }
     }
