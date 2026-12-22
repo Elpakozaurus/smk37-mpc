@@ -21,6 +21,8 @@ $Src = Join-Path $Root "Profile\$Name"
 $Files = @("smk37mpc.ini", "smk37mpc.lua")
 $Devices = Join-Path ([Environment]::GetFolderPath("CommonApplicationData")) "Akai\MPC 3\Devices"
 $Dry = ($env:SMK37_DRY_RUN -eq "1")
+$MinMajor = 3     # профиль рассчитан на MPC OS 3.11 и новее
+$MinMinor = 11
 $Quiet = ($env:SMK37_NO_PAUSE -eq "1")   # для проверок: без вопросов и пауз
 
 function Say([string]$text = "") { Write-Host $text }
@@ -64,6 +66,53 @@ function Show-ReloadNote {
     Say "    (или перезапустите MPC);"
     Say "  - на Live, One, X: сохраните проект и выключите и включите прибор"
     Say "    кнопкой питания. Установщик сам ничего не перезапускает."
+}
+
+# ------------------------------------------------------- версия MPC OS
+
+# $true, если версия (например 3.11.0.12) не ниже 3.11 (новее тоже подходит).
+function Test-VersionOk([string]$v) {
+    if ($v -notmatch '^(\d+)\.(\d+)') { return $false }
+    $maj = [int]$Matches[1]; $min = [int]$Matches[2]
+    return ($maj -gt $MinMajor) -or ($maj -eq $MinMajor -and $min -ge $MinMinor)
+}
+
+# Скрипт передаётся ssh через stdin: так не мешают кавычки Windows.
+function Invoke-SshScript([string]$ip, [string]$script, [bool]$batch) {
+    $opts = @("-o", "ConnectTimeout=8", "-o", "StrictHostKeyChecking=accept-new")
+    if ($batch) { $opts += @("-o", "BatchMode=yes") }
+    $out = $script | & ssh.exe @opts "root@$ip" "sh -s" 2>$null
+    return ($out | Out-String).Trim()
+}
+
+# Версия прибора по SSH без запроса пароля. Пусто, если не вышло.
+function Get-DeviceVersion([string]$ip) {
+    if ($env:SMK37_FAKE_VERSION) { return $env:SMK37_FAKE_VERSION }
+    if (-not (Get-Command ssh.exe -ErrorAction SilentlyContinue)) { return "" }
+    $q = [char]39
+    $script = 'for f in /usr/bin/MPC /usr/bin/Force /usr/bin/force; do [ -f $f ] && { strings $f | grep -m1 -E ' + $q + '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+ \([0-9a-f]+\)$' + $q + ' | cut -d' + [char]34 + ' ' + [char]34 + ' -f1; break; }; done #'
+    $v = Invoke-SshScript $ip $script $true
+    if ($v -match '^\d+\.\d+') { return ($v -split "\s+")[0] }
+    return ""
+}
+
+function Test-DeviceVersion([string]$ip) {
+    $v = Get-DeviceVersion $ip
+    if ($v) {
+        if (Test-VersionOk $v) {
+            Say "Версия на приборе: MPC OS $v. Подходит (нужна 3.11 или новее)."
+            return $true
+        }
+        Say "На приборе MPC OS $v, а профилю нужна 3.11 или новее."
+        Say "Обновите прибор (Preferences) и запустите установщик снова."
+        return $false
+    }
+    Say "Версию прибора прочитать не удалось (по SMB её не видно)."
+    Say "Посмотрите её на приборе: Preferences, раздел с версией."
+    $a = Read-Host "Там 3.11 или новее? [д/Н]"
+    if ($a -match '^(д|Д|y|Y)') { return $true }
+    Say "Остановился: на версиях ниже 3.11 профиль не поддерживается."
+    return $false
 }
 
 # ------------------------------------------------------------ этот компьютер
@@ -160,17 +209,21 @@ function Install-Smb([string]$ip) {
         if ($shares.Count -eq 0) { Say "Не удалось получить список папок прибора."; return $false }
         Say ("Общие папки: " + ($shares -join ", "))
         $found = $null
+        $docsName = "MPC Documents"
         foreach ($s in $shares) {
             $unc = '\\' + $ip + '\' + $s
-            if (Test-Path -LiteralPath (Join-Path $unc "MPC Documents")) { $found = $unc; break }
+            foreach ($n in @("MPC Documents", "Force Documents")) {
+                if (Test-Path -LiteralPath (Join-Path $unc $n)) { $found = $unc; $docsName = $n; break }
+            }
+            if ($found) { break }
         }
         if (-not $found) {
-            Say "Папка `"MPC Documents`" не найдена ни в одной из общих папок."
+            Say "Папка `"MPC Documents`" (на Force `"Force Documents`") не найдена ни в одной из общих папок."
             Say "Откройте MPC хотя бы раз, чтобы она создалась, и повторите."
             return $false
         }
-        $dest = Join-Path $found "MPC Documents\Devices\$Name"
-        Say "Нашёл: $found\MPC Documents\Devices"
+        $dest = Join-Path $found "$docsName\Devices\$Name"
+        Say "Нашёл: $found\$docsName\Devices"
         if ($Dry) { Say "[пробный запуск] скопировал бы профиль в $dest"; return $true }
         Copy-Profile $dest
         Say "Готово: профиль установлен на прибор, файлы сверены."
@@ -195,11 +248,10 @@ function Install-Ssh([string]$ip) {
         return $false
     }
     Say "Подключаюсь по SSH (если спросит пароль, введите его)..."
-    $base = $null
-    foreach ($candidate in @("/nvme/MPC Documents", "/storage/MPC Documents", "/sdcard/MPC Documents")) {
-        if ((Invoke-Ssh $ip "test -d '$candidate'") -eq 0) { $base = $candidate; break }
-    }
-    if (-not $base) { Say "Не нашёл папку `"MPC Documents`" на приборе."; return $false }
+    $find = 'for r in /nvme /storage /sdcard /media/*; do for n in "MPC Documents" "Force Documents"; do [ -d "$r/$n" ] && { echo "$r/$n"; break 2; }; done; done #'
+    $base = Invoke-SshScript $ip $find $false
+    if (-not $base -or $base -match "\s{2,}|:") { $base = $null }
+    if (-not $base) { Say "Не нашёл папку `"MPC Documents`" (на Force `"Force Documents`") на приборе."; return $false }
     $dir = "$base/Devices/$Name"
     Say "Нашёл: $base/Devices"
     if ($Dry) { Say "[пробный запуск] скопировал бы профиль в $dir"; return $true }
@@ -220,7 +272,7 @@ function Install-Ssh([string]$ip) {
 
 function Install-Network {
     Rule
-    Say "Установка в MPC Live, One или X по сети"
+    Say "Установка в MPC Live, One, X или Force по сети"
     Say ""
     Say "Заранее на приборе: Preferences -> Enhancements -> включить Enhancements,"
     Say "включить Unverified Controller Scripts и сетевой доступ к файлам (SMB)"
@@ -236,6 +288,7 @@ function Install-Network {
         Say "Проверьте адрес, сеть и что сетевой доступ к файлам включён."
         return
     }
+    if (-not (Test-DeviceVersion $ip)) { return }
     if ($smb) {
         if (Install-Smb $ip) { Show-ReloadNote; return }
         if (-not $ssh) { return }

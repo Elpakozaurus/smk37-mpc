@@ -7,6 +7,7 @@
 #   "Install SMK37 MPC.command" --local-to ПАПКА    скопировать профиль в папку
 #   SMK37_DRY_RUN=1                                  по сети ничего не записывать
 #   "Install SMK37 MPC.command" --ssh IP             только SSH, без меню
+#   SMK37_FAKE_VERSION=3.10.1.12 ... --check-version IP   проверка версии с подставной версией
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
@@ -15,6 +16,8 @@ SRC="$ROOT/Profile/$NAME"
 USER_DEVICES="$HOME/Library/Application Support/Akai/MPC 3/Devices"
 SYSTEM_DEVICES="/Library/Application Support/Akai/MPC 3/Devices"
 DRY="${SMK37_DRY_RUN:-0}"
+MIN_MAJOR=3   # профиль рассчитан на MPC OS 3.11 и новее
+MIN_MINOR=11
 
 say()  { printf '%s\n' "$*"; }
 rule() { printf '\n%s\n' "------------------------------------------------------------"; }
@@ -58,6 +61,46 @@ reload_note() {
     say "    (или перезапустите MPC);"
     say "  - на Live, One, X: сохраните проект и выключите и включите прибор"
     say "    кнопкой питания. Установщик сам ничего не перезапускает."
+}
+
+# ------------------------------------------------------- версия MPC OS
+
+# 0, если версия $1 (например 3.11.0.12) не ниже 3.11; 1, если ниже; 2, если не число.
+version_ok() {
+    local rest maj min
+    maj="${1%%.*}"; rest="${1#*.}"; min="${rest%%.*}"
+    case "$maj$min" in ''|*[!0-9]*) return 2 ;; esac
+    [ "$maj" -gt "$MIN_MAJOR" ] && return 0
+    [ "$maj" -eq "$MIN_MAJOR" ] && [ "$min" -ge "$MIN_MINOR" ] && return 0
+    return 1
+}
+
+# Читает версию с прибора по SSH без запроса пароля. Пусто, если не вышло.
+device_version() {
+    [ -n "${SMK37_FAKE_VERSION:-}" ] && { printf '%s' "$SMK37_FAKE_VERSION"; return; }
+    ssh -o BatchMode=yes -o ConnectTimeout=8 -o StrictHostKeyChecking=accept-new "root@$1" \
+        'for f in /usr/bin/MPC /usr/bin/Force /usr/bin/force; do [ -f "$f" ] && { strings "$f" | grep -m1 -E "^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+ \([0-9a-f]+\)$" | cut -d" " -f1; break; }; done' 2>/dev/null
+}
+
+check_version() { # $1 IP; 0 = можно ставить
+    local v a
+    v="$(device_version "$1")"
+    if [ -n "$v" ]; then
+        if version_ok "$v"; then
+            say "Версия на приборе: MPC OS $v. Подходит (нужна 3.11 или новее)."
+            return 0
+        fi
+        say "На приборе MPC OS $v, а профилю нужна 3.11 или новее."
+        say "Обновите прибор (Preferences) и запустите установщик снова."
+        return 1
+    fi
+    say "Версию прибора прочитать не удалось (по SMB её не видно)."
+    say "Посмотрите её на приборе: Preferences, раздел с версией."
+    printf 'Там 3.11 или новее? [д/Н] '
+    read -r a
+    case "$a" in д|Д|y|Y) return 0 ;; esac
+    say "Остановился: на версиях ниже 3.11 профиль не поддерживается."
+    return 1
 }
 
 # --------------------------------------------------------------- этот Mac
@@ -107,7 +150,7 @@ uninstall_local() {
 SSH_OPTS=(-o ConnectTimeout=8 -o StrictHostKeyChecking=accept-new)
 
 smb_install() {
-    local ip="$1" user pw enc listing share mnt found="" dest
+    local ip="$1" user pw enc listing share mnt found="" dest docs_name
     printf 'Имя пользователя SMB [mpc]: '
     read -r user
     user="${user:-mpc}"
@@ -135,10 +178,10 @@ smb_install() {
         [ -z "$share" ] && continue
         mnt="$(mktemp -d /tmp/smk37.XXXXXX)"
         if mount_smbfs "//$enc@$ip/$(urlenc "$share")" "$mnt" >/dev/null 2>&1; then
-            if [ -d "$mnt/MPC Documents" ]; then
-                found="$share"
-                break
-            fi
+            for docs_name in "MPC Documents" "Force Documents"; do
+                [ -d "$mnt/$docs_name" ] && { found="$share"; break; }
+            done
+            [ -n "$found" ] && break
             umount "$mnt" >/dev/null 2>&1
         fi
         rmdir "$mnt" 2>/dev/null
@@ -146,12 +189,12 @@ smb_install() {
     done <<< "$shares"
 
     if [ -z "$found" ]; then
-        say "Папка \"MPC Documents\" не найдена ни в одной из общих папок."
+        say "Папка \"MPC Documents\" (на Force \"Force Documents\") не найдена ни в одной из общих папок."
         say "Откройте MPC хотя бы раз, чтобы она создалась, и повторите."
         return 1
     fi
-    dest="$mnt/MPC Documents/Devices/$NAME"
-    say "Нашёл: $found / MPC Documents / Devices"
+    dest="$mnt/$docs_name/Devices/$NAME"
+    say "Нашёл: $found / $docs_name / Devices"
     if [ "$DRY" = 1 ]; then
         say "[пробный запуск] скопировал бы профиль в $dest"
         umount "$mnt" >/dev/null 2>&1; rmdir "$mnt" 2>/dev/null
@@ -173,9 +216,9 @@ ssh_install() {
     local ip="$1" base f
     if ! command -v ssh >/dev/null 2>&1; then say "На этом Mac нет ssh."; return 1; fi
     say "Подключаюсь по SSH (если спросит пароль, введите его)..."
-    base="$(ssh "${SSH_OPTS[@]}" "root@$ip" 'for d in "/nvme/MPC Documents" "/storage/MPC Documents" "/sdcard/MPC Documents"; do [ -d "$d" ] && { echo "$d"; break; }; done')"
+    base="$(ssh "${SSH_OPTS[@]}" "root@$ip" 'for r in /nvme /storage /sdcard /media/*; do for n in "MPC Documents" "Force Documents"; do [ -d "$r/$n" ] && { echo "$r/$n"; break 2; }; done; done')"
     if [ -z "$base" ]; then
-        say "Не нашёл папку \"MPC Documents\" на приборе."
+        say "Не нашёл папку \"MPC Documents\" (на Force \"Force Documents\") на приборе."
         return 1
     fi
     say "Нашёл: $base/Devices"
@@ -196,7 +239,7 @@ ssh_install() {
 
 install_network() {
     rule
-    say "Установка в MPC Live, One или X по сети"
+    say "Установка в MPC Live, One, X или Force по сети"
     say ""
     say "Заранее на приборе: Preferences -> Enhancements -> включить Enhancements,"
     say "включить Unverified Controller Scripts и сетевой доступ к файлам (SMB)"
@@ -213,6 +256,7 @@ install_network() {
         say "Проверьте адрес, сеть и что сетевой доступ к файлам включён."
         return 1
     fi
+    check_version "$ip" || return 1
     if [ $smb = 1 ]; then
         smb_install "$ip" && { reload_note; return 0; }
         [ $sshp = 1 ] || return 1
@@ -262,6 +306,11 @@ flash_keyboard() {
 
 if [ "${1:-}" = "--local-to" ] && [ -n "${2:-}" ]; then
     check_source && copy_profile "$2/$NAME" && say "Профиль скопирован в $2/$NAME"
+    exit $?
+fi
+
+if [ "${1:-}" = "--check-version" ] && [ -n "${2:-}" ]; then # проверка: только версия
+    check_version "$2"
     exit $?
 fi
 
