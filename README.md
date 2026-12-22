@@ -1,3 +1,17 @@
+# SMK37 MPC
+
+**M-VAVE SMK-37 Pro как контроллер для Akai MPC.** Unofficial fork of M-VAVE SMK37 OPEN that turns the SMK-37 Pro into an MPC controller.
+
+- **[Скачать установщик / Download](https://github.com/Elpakozaurus/smk37-mpc/releases/latest)** (Mac, Windows, профиль MPC, прошивка, инструкции)
+- **[Прошить клавиатуру в браузере / Web flasher](https://elpakozaurus.github.io/smk37-mpc/flasher.html)** (Chrome или Edge)
+- [Установка](docs/install.md) · [Как пользоваться](docs/guide.md) · [MIDI](docs/controller-midi.md)
+
+Нужна MPC OS 3.11 или новее. Проверено на MPC Live III; остальные приборы и установщики на Windows проверены не полностью, подробности в [инструкции](docs/install.md). Прошиваете на свой риск: возврат на заводскую прошивку не проверялся.
+
+Это независимый проект, не продукт M-VAVE, Akai Professional или inMusic. Исходники под GPLv3 с исключением о связывании ([LICENSE.md](LICENSE.md)), бинарный SDK под условиями [THIRD_PARTY.md](THIRD_PARTY.md). Ниже описание исходного проекта M-VAVE.
+
+---
+
 # SMK37 OPEN V01
 
 English · [简体中文](README.zh-CN.md)
